@@ -26,9 +26,18 @@ pub struct DiskDevice {
 /// Partitions are listed alongside their parent device and carry overlapping
 /// counters, so including both would roughly double every figure. `/sys/block`
 /// lists exactly the whole devices, which is the distinction that matters.
+///
+/// Of those, only ones backed by hardware count, and they alone have a `device`
+/// link. Compressed swap (zram) is memory, and an encrypted or LVM volume is
+/// the same bytes its drive already reported.
 pub fn read_devices() -> Vec<DiskDevice> {
     let whole: Vec<String> = fs::read_dir("/sys/block")
-        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.path().join("device").exists())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
         .unwrap_or_default();
 
     let Ok(text) = fs::read_to_string("/proc/diskstats") else { return Vec::new() };
@@ -40,10 +49,6 @@ pub fn read_devices() -> Vec<DiskDevice> {
             }
             let name = f[2].to_string();
             if !whole.contains(&name) {
-                return None;
-            }
-            // Loop and ram devices are not storage anyone is asking about.
-            if name.starts_with("loop") || name.starts_with("ram") {
                 return None;
             }
             let num = |i: usize| f.get(i).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);

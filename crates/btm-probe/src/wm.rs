@@ -21,9 +21,6 @@ pub struct Window {
     /// `StartupWMClass`.
     pub class: String,
     pub title: String,
-    pub workspace: Option<String>,
-    /// True for the window the user is currently looking at.
-    pub focused: bool,
 }
 
 /// Every mapped window, or an empty list under a compositor we cannot query.
@@ -162,7 +159,6 @@ fn ask(request: &[u8]) -> Option<String> {
 /// titles would be a self-inflicted cost.
 fn hyprland_windows() -> Option<Vec<Window>> {
     let value: serde_json::Value = serde_json::from_str(&ask(b"j/clients")?).ok()?;
-    let active = active_window_address();
 
     Some(
         value
@@ -178,29 +174,10 @@ fn hyprland_windows() -> Option<Vec<Window>> {
                     pid,
                     class: c.get("class")?.as_str().unwrap_or_default().to_string(),
                     title: c.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
-                    workspace: c
-                        .get("workspace")
-                        .and_then(|w| w.get("name"))
-                        .and_then(|n| n.as_str())
-                        .map(str::to_string),
-                    focused: active
-                        .as_deref()
-                        .is_some_and(|a| c.get("address").and_then(|x| x.as_str()) == Some(a)),
                 })
             })
             .collect(),
     )
-}
-
-fn active_window_address() -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(&ask(b"j/activewindow")?).ok()?;
-    v.get("address")?.as_str().map(str::to_string)
-}
-
-/// Whether window information is obtainable at all. The interface can say so
-/// rather than silently presenting every application as a background process.
-pub fn available() -> bool {
-    source().is_some()
 }
 
 /// Finds niri's control socket.
@@ -267,8 +244,6 @@ fn niri_windows() -> Option<Vec<Window>> {
                     pid,
                     class: w.get("app_id").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
                     title: w.get("title").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-                    workspace: w.get("workspace_id").map(|v| v.to_string()),
-                    focused: w.get("is_focused").and_then(|v| v.as_bool()).unwrap_or(false),
                 })
             })
             .collect(),

@@ -64,12 +64,6 @@ impl Usage {
         self.cpu_cores / conf::cpu_count() as f64 * 100.0
     }
 
-    /// Share of a single core — the `top` convention, where 100% means one core and
-    /// values above it are normal.
-    pub fn cpu_percent_of_core(&self) -> f64 {
-        self.cpu_cores * 100.0
-    }
-
     /// Total network throughput, both directions.
     pub fn net_bps(&self) -> f64 {
         self.net_rx_bps + self.net_tx_bps

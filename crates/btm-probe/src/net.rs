@@ -17,9 +17,11 @@ pub struct Interface {
 }
 
 impl Interface {
-    /// Loopback is not network traffic in any sense a person means.
+    /// Backed by hardware. Loopback is not network traffic in any sense a person
+    /// means, and a container bridge or VPN tunnel carries bytes the real
+    /// interface counts again.
     pub fn is_real(&self) -> bool {
-        self.name != "lo" && !self.name.starts_with("veth") && !self.name.starts_with("docker")
+        std::path::Path::new("/sys/class/net").join(&self.name).join("device").exists()
     }
 }
 
@@ -99,12 +101,4 @@ pub fn read_process_traffic() -> HashMap<i32, ProcessTraffic> {
         }
     }
     out
-}
-
-/// Whether per-process traffic can be read at all.
-pub fn process_traffic_available() -> bool {
-    std::process::Command::new("ss")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
 }

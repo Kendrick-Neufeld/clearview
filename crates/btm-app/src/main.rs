@@ -255,25 +255,11 @@ fn growth_events(
     jumps
 }
 
-/// Whether any history exists yet/// Whether any history exists yet, so the interface can explain an empty graph
+/// Whether any history exists yet, so the interface can explain an empty graph
 /// instead of just showing one.
 #[tauri::command]
-async fn history_status(
-    state: tauri::State<'_, Arc<AppState>>,
-) -> Result<serde_json::Value, ()> {
-    // Everything that touches the store goes through `with_history`, which takes
-    // the lock itself. An earlier version checked the handle here *and* called
-    // `with_history`, which took the same non-reentrant mutex twice and
-    // deadlocked the command — and because it was a synchronous command it did
-    // so on the main thread, freezing the window outright.
-    let points = with_history(&state, |store, now| {
-        store.system_series(btm_store::RES_FINE, now - 3600, now)
-    });
-    Ok(serde_json::json!({
-        "available": btm_store::default_path().exists(),
-        "recentPoints": points.len(),
-        "oldest": points.first().map(|p| p.t),
-    }))
+async fn history_status() -> serde_json::Value {
+    serde_json::json!({ "available": btm_store::default_path().exists() })
 }
 
 /// Runs a history query, re-opening the database if the collector has appeared
@@ -305,18 +291,6 @@ struct Target {
     start_time: u64,
 }
 
-#[derive(serde::Serialize, Default)]
-struct TerminationResult {
-    /// How many were asked to close.
-    requested: usize,
-    /// How many actually received the signal.
-    signalled: usize,
-    /// How many had already exited — not a failure, and not reported as one.
-    already_gone: usize,
-    /// Human-readable reasons, one per genuine failure.
-    refused: Vec<String>,
-}
-
 /// Asks processes to close, or forces them to.
 ///
 /// Every target is addressed by pid *and* start time. Pids are reused, and
@@ -325,20 +299,15 @@ struct TerminationResult {
 /// between closing what was asked for and killing a bystander. The check lives
 /// in `btm_probe::control`, immediately before the signal.
 #[tauri::command]
-async fn terminate(targets: Vec<Target>, force: bool) -> Result<TerminationResult, ()> {
-    use btm_probe::control::{Signal, SignalError, send_signal};
+async fn terminate(
+    targets: Vec<Target>,
+    force: bool,
+) -> Result<btm_probe::control::GroupOutcome, ()> {
+    use btm_probe::control::{Signal, signal_group};
 
     let signal = if force { Signal::Force } else { Signal::Terminate };
-    let mut out = TerminationResult { requested: targets.len(), ..Default::default() };
-
-    for t in targets {
-        match send_signal(t.pid, t.start_time, signal) {
-            Ok(()) => out.signalled += 1,
-            Err(SignalError::Vanished) => out.already_gone += 1,
-            Err(e) => out.refused.push(format!("pid {}: {e}", t.pid)),
-        }
-    }
-    Ok(out)
+    let targets: Vec<(i32, u64)> = targets.iter().map(|t| (t.pid, t.start_time)).collect();
+    Ok(signal_group(&targets, signal))
 }
 
 /// Which of these are still running, so the interface can tell whether asking
@@ -357,7 +326,6 @@ async fn still_running(targets: Vec<Target>) -> Result<Vec<i32>, ()> {
 async fn machine_info() -> serde_json::Value {
     serde_json::json!({
         "cpuCount": conf::cpu_count(),
-        "clockTicks": conf::clock_ticks(),
     })
 }
 
@@ -444,7 +412,7 @@ fn sample_loop(handle: tauri::AppHandle, state: Arc<AppState>) {
         if let Ok(mut slot) = state.latest.lock() {
             *slot = Some(model.clone());
         }
-            // A failed emit means the window has gone; the loop keeps the model
+        // A failed emit means the window has gone; the loop keeps the model
         // fresh for whenever one opens again.
         if let Err(e) = handle.emit("snapshot", &model) {
             eprintln!("clearview: could not push a snapshot: {e}");

@@ -207,11 +207,6 @@ impl SystemModel {
             window_source: btm_probe::wm::source().map(str::to_string),
         }
     }
-
-    /// Apps with windows, which is what most people want to look at first.
-    pub fn gui_apps(&self) -> impl Iterator<Item = &App> {
-        self.apps.iter().filter(|a| a.kind == AppKind::Gui)
-    }
 }
 
 fn build_app(
@@ -362,12 +357,19 @@ fn build_node(
         subtree_usage += k.subtree_usage;
     }
 
+    let mut role = roles::classify(&p.comm, &p.cmdline);
+    if role.kind == RoleKind::Main && kids.is_empty() {
+        // Its command line makes it a supervisor; having nothing to supervise
+        // says otherwise, and "the real work happens elsewhere" would be false.
+        role.explanation = "The program itself. It does its own work, without helper processes.".into();
+    }
+
     ProcNode {
         key: p.key,
         pid,
         ppid: p.ppid,
         comm: p.comm.clone(),
-        role: roles::classify(&p.comm, &p.cmdline),
+        role,
         window_title: resolver.windows_for(pid).first().map(|w| w.title.clone()),
         state: p.state,
         threads: p.num_threads,

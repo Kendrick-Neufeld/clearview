@@ -126,12 +126,6 @@ impl ProcSample {
         self.cpu_cores.map(|c| c / conf::cpu_count() as f64 * 100.0)
     }
 
-    /// Percentage of a single core — the `top` convention, where values above 100
-    /// are normal and expected.
-    pub fn cpu_percent_of_core(&self) -> Option<f64> {
-        self.cpu_cores.map(|c| c * 100.0)
-    }
-
     /// Kernel threads have no argument vector and are children of kthreadd.
     pub fn is_kernel_thread(&self) -> bool {
         self.cmdline.is_empty() && (self.key.pid == 2 || self.ppid == 2)

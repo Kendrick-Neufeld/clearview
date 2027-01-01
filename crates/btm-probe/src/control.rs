@@ -86,6 +86,42 @@ fn is_compositor(comm: &str) -> bool {
     COMPOSITORS.iter().any(|c| c.eq_ignore_ascii_case(comm))
 }
 
+/// What came of signalling a whole application.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct GroupOutcome {
+    /// How many received the signal.
+    pub signalled: usize,
+    /// How many had already exited — not a failure, and not reported as one.
+    pub already_gone: usize,
+    /// Human-readable reasons, one per genuine failure.
+    pub refused: Vec<String>,
+}
+
+/// Signals every process in a group, or none of them.
+///
+/// If any one member is protected the whole group is left alone. A compositor
+/// run as a service shares its group with the desktop's own helpers, so
+/// signalling "everything except the compositor" would still gut the session.
+pub fn signal_group(targets: &[(i32, u64)], signal: Signal) -> GroupOutcome {
+    let mut out = GroupOutcome::default();
+    for &(pid, start) in targets {
+        if let Err(SignalError::Refused(why)) = check(pid, start) {
+            out.refused.push(why);
+        }
+    }
+    if !out.refused.is_empty() {
+        return out;
+    }
+    for &(pid, start) in targets {
+        match send_signal(pid, start, signal) {
+            Ok(()) => out.signalled += 1,
+            Err(SignalError::Vanished) => out.already_gone += 1,
+            Err(e) => out.refused.push(e.to_string()),
+        }
+    }
+    out
+}
+
 /// Sends a signal, but only if the pid still refers to the same process.
 ///
 /// Pids are reused. Between the moment a list is drawn and the moment someone
@@ -98,6 +134,24 @@ pub fn send_signal(
     expected_start_time: u64,
     signal: Signal,
 ) -> Result<(), SignalError> {
+    check(pid, expected_start_time)?;
+
+    // SAFETY: `kill` with a valid signal number is always safe to call; the
+    // only question is whether it is permitted, which the return value answers.
+    let result = unsafe { libc::kill(pid, signal.as_raw()) };
+    if result == 0 {
+        return Ok(());
+    }
+
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(libc::ESRCH) => Err(SignalError::Vanished),
+        Some(libc::EPERM) => Err(SignalError::NotPermitted),
+        _ => Err(SignalError::Other(std::io::Error::last_os_error().to_string())),
+    }
+}
+
+/// Every reason not to signal a process, checked without signalling it.
+fn check(pid: i32, expected_start_time: u64) -> Result<(), SignalError> {
     if pid <= 1 {
         return Err(SignalError::Refused(
             "init keeps the system running and cannot be signalled".into(),
@@ -136,19 +190,7 @@ pub fn send_signal(
             stat.comm
         )));
     }
-
-    // SAFETY: `kill` with a valid signal number is always safe to call; the
-    // only question is whether it is permitted, which the return value answers.
-    let result = unsafe { libc::kill(pid, signal.as_raw()) };
-    if result == 0 {
-        return Ok(());
-    }
-
-    match std::io::Error::last_os_error().raw_os_error() {
-        Some(libc::ESRCH) => Err(SignalError::Vanished),
-        Some(libc::EPERM) => Err(SignalError::NotPermitted),
-        _ => Err(SignalError::Other(std::io::Error::last_os_error().to_string())),
-    }
+    Ok(())
 }
 
 /// Whether a process is still present with the same identity.
@@ -182,6 +224,24 @@ mod tests {
             matches!(send_signal(parent, start, Signal::Terminate), Err(SignalError::Refused(_))),
             "signalling our own parent must be refused"
         );
+    }
+
+    /// One protected member protects its whole group: the bystander listed
+    /// first must still be running afterwards.
+    #[test]
+    fn a_group_holding_something_protected_is_left_alone() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let start = |pid| process::read_stat(pid).unwrap().start_time;
+        let pid = child.id() as i32;
+        let parent = process::read_stat(std::process::id() as i32).unwrap().ppid;
+
+        let targets = [(pid, start(pid)), (parent, start(parent))];
+        let out = signal_group(&targets, Signal::Terminate);
+
+        assert_eq!((out.signalled, out.refused.len()), (0, 1));
+        assert!(child.try_wait().unwrap().is_none(), "the bystander was signalled");
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

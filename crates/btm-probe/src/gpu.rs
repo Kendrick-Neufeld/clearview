@@ -169,11 +169,26 @@ pub fn list_devices() -> Vec<(String, String)> {
     out
 }
 
+/// Whether every NVIDIA card is powered down. Asking `nvidia-smi` anything wakes
+/// the card, so on battery a monitor that kept asking would be what drains it.
+fn nvidia_asleep() -> bool {
+    let cards: Vec<String> =
+        list_devices().into_iter().filter(|(_, d)| d == "nvidia").map(|(c, _)| c).collect();
+    !cards.is_empty()
+        && cards.iter().all(|card| {
+            fs::read_to_string(format!("/sys/class/drm/{card}/device/power/runtime_status"))
+                .is_ok_and(|s| s.trim() == "suspended")
+        })
+}
+
 /// Queries NVIDIA's proprietary stack.
 ///
 /// Shelling out is not elegant, but the alternative is linking NVML, and this
 /// runs at most once every few seconds. Absent hardware simply yields nothing.
 pub fn read_nvidia() -> Vec<GpuInfo> {
+    if nvidia_asleep() {
+        return Vec::new();
+    }
     let Ok(out) = std::process::Command::new("nvidia-smi")
         .args([
             "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw,clocks.sm",
