@@ -582,6 +582,7 @@ body {
 .detail {
   position: relative;
   flex: 0 0 clamp(320px, 40%, 440px);
+  min-width: 0;
   min-height: 0;
   background: var(--surface);
   border-left: 1px solid var(--hairline);
@@ -1120,6 +1121,10 @@ body {
   color: var(--ink-muted);
   padding: var(--s-2) var(--s-2) 0;
 }
+
+/* Keeps its line while it has nothing to say. Appearing as the pointer arrived,
+   it pushed every row down just before the click. */
+.list-hint[hidden] { display: block; visibility: hidden; }
 
 .list-empty {
   padding: var(--s-5) var(--s-2);

@@ -35,6 +35,7 @@ const state = {
   live: [],             // rolling per-second buffer, newest last
   spikes: { cpu: [], memory: [], gpu: [], network: [], disk: [] },
   ending: null,        // in-flight confirmation for closing an app
+  pressedAt: -Infinity, // when the mouse button went down, until it comes up
 };
 
 const $ = (id) => document.getElementById(id);
@@ -351,9 +352,6 @@ function renderList(m) {
   const apps = orderedApps(m).slice(0, 80);
 
   $("list-hint").hidden = !state.heldOrder;
-  if (state.heldOrder) {
-    $("list-hint").textContent = "Order held while you are in the list — values are still live.";
-  }
 
   if (!apps.length) {
     host.innerHTML = `<div class="list-empty">Nothing matches “${escapeHtml(state.query)}”.</div>`;
@@ -1565,8 +1563,13 @@ function apply(model) {
   // measures a zero-width container and lays out nothing.
   if (state.tab === "apps") {
     renderMap(model);
-    renderList(model);
-    if (state.selected) renderDetail();
+    // Both of these rebuild their rows, and a row replaced between press and
+    // release never gets its click. So a press holds them for a moment, and no
+    // longer, in case the release happens where this page cannot see it.
+    if (performance.now() - state.pressedAt > 1500) {
+      renderList(model);
+      if (state.selected) renderDetail();
+    }
   }
   // The live view is driven by the stream itself, not by a timer.
   if (state.tab === "perf" && state.span === 0) renderPerf();
@@ -1660,6 +1663,11 @@ function wire() {
     savePrefs(p);
     applyAppearance(p);
   };
+
+  document.addEventListener("pointerdown", () => { state.pressedAt = performance.now(); });
+  for (const end of ["pointerup", "pointercancel"]) {
+    document.addEventListener(end, () => { state.pressedAt = -Infinity; });
+  }
 
   const map = $("map");
   map.addEventListener("click", (ev) => {
