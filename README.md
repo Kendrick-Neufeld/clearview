@@ -53,9 +53,10 @@ chmod +x Clearview-*.AppImage
 ./Clearview-*.AppImage
 ```
 
-It needs **glibc 2.39 or newer** (Ubuntu 24.04, Fedora 40, Debian 13, or any
-current rolling release). On anything older it will refuse to start, and
-building from source is the way round it.
+The AppImage needs **glibc 2.44 or newer**, which in practice means an
+up-to-date rolling release such as Arch. The `.deb` uses your system's own
+WebKit and needs glibc 2.39 (Ubuntu 24.04, Debian 13). On anything older,
+build from source.
 
 The AppImage runs the application only. History — everything behind the
 Performance tab's Hour, Day, Week and Month views — comes from a small
@@ -96,8 +97,8 @@ old to read the `.relr.dyn` sections modern libraries use, and fails the build
 without it.
 
 For Arch, `packaging/arch/` holds a PKGBUILD ready for the AUR — see the README
-beside it. An AppImage built here needs glibc 2.39 or newer, because it links
-against this machine's libraries; building it on the oldest distribution you
+beside it. An AppImage carries this machine's own libraries and needs a glibc
+as new as theirs, whatever the application itself needs; building it on the oldest distribution you
 intend to support is the only way round that.
 
 ## Installing
