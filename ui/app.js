@@ -1,4 +1,4 @@
-import { squarify, foldTail } from "./treemap.js";
+import { squarify, foldTail, settle } from "./treemap.js";
 import { drawChart, drawSparkline, momentLabel } from "./chart.js";
 import {
   arrangeApps, bytesText, describeStep, escapeHtml, filterTree, findGrowth,
@@ -28,7 +28,8 @@ const state = {
   detailShell: null,    // which app the panel's stable parts were built for
   sort: "cpu",          // "cpu" | "mem" | "name"
   heldOrder: null,      // app ids, frozen while the pointer is in the list
-  heldLayout: null,     // tile rectangles, frozen while the pointer is in the map
+  mapLayout: null,      // the arrangement on screen; null asks for a new one
+  mapHeld: false,       // whether the pointer is in the map, which keeps it still
   span: 0,              // seconds of history shown; 0 means the live buffer
   history: [],          // machine series for the current span
   live: [],             // rolling per-second buffer, newest last
@@ -181,6 +182,7 @@ function mapItems(m) {
     const app = m.apps.find((a) => a.id === state.drilledApp);
     if (!app) {
       state.drilledApp = null;
+      state.mapLayout = null;
       return mapItems(m);
     }
     const procs = flattenProcs(app.roots).map((p) => ({
@@ -192,47 +194,41 @@ function mapItems(m) {
       kind: app.kind,
       node: p,
     }));
-    return { items: foldTail(procs, 28, "Smaller helpers"), app };
+    return { items: procs, app, maxTiles: 28, tailLabel: "Smaller helpers" };
   }
 
-  const apps = m.apps
-    .filter((a) => valueOf(a.totals) > 0)
-    .map((a) => ({
-      id: a.id,
-      name: a.name,
-      sub: `${a.process_count} process${a.process_count === 1 ? "" : "es"}`,
-      value: valueOf(a.totals),
-      kind: a.kind,
-      app: a,
-    }));
-  return { items: foldTail(apps, 24), app: null };
+  const apps = m.apps.map((a) => ({
+    id: a.id,
+    name: a.name,
+    sub: `${a.process_count} process${a.process_count === 1 ? "" : "es"}`,
+    value: valueOf(a.totals),
+    kind: a.kind,
+    app: a,
+  }));
+  return { items: apps, app: null, maxTiles: 24, tailLabel: "Everything else" };
 }
 
 function renderMap(m) {
   const host = $("map");
-  const { items, app } = mapItems(m);
+  const { items, app, maxTiles, tailLabel } = mapItems(m);
   // The inside of the border, which is the box tiles are positioned in.
   const { clientWidth: width, clientHeight: height } = host;
   if (width < 4 || height < 4) return;
 
-  $("map-empty").style.display = items.length ? "none" : "grid";
-
   renderCrumbs(app);
 
   // Holding the layout still while the pointer is over it is the difference
-  // between a picture you can click and one that squirms away. Sizes are
-  // recomputed every second, so without this the block being aimed at has
-  // moved by the time the click lands. Values keep updating; only the
-  // geometry is pinned.
-  let laid;
-  if (state.heldLayout) {
-    const frozen = new Map(state.heldLayout.map((t) => [t.id, t]));
-    laid = items
-      .filter((it) => frozen.has(it.id))
-      .map((it) => ({ ...it, ...pick(frozen.get(it.id), ["x", "y", "w", "h"]) }));
-  } else {
-    laid = squarify(items, width, height);
-  }
+  // between a picture you can click and one that squirms away.
+  state.mapLayout = settle(state.mapLayout, items, {
+    width,
+    height,
+    now: performance.now(),
+    hold: state.mapHeld,
+    arrange: (all) =>
+      squarify(foldTail(all.filter((i) => i.value > 0), maxTiles, tailLabel), width, height),
+  });
+  const laid = state.mapLayout.tiles;
+  $("map-empty").style.display = laid.length ? "none" : "grid";
   const seen = new Set();
 
   for (const t of laid) {
@@ -266,7 +262,7 @@ function renderMap(m) {
     const roomForValue = t.w >= 54 && t.h >= 42;
     nameEl.textContent = roomForName ? t.name : "";
     valEl.textContent = roomForValue
-      ? `${t.isOther ? `${t.count} items · ` : ""}${t.value !== undefined && !t.isOther ? valueTextFor(t) : ""}`
+      ? t.isOther ? `${t.count} items` : valueTextFor(t)
       : "";
 
     el._tile = t;
@@ -303,22 +299,7 @@ function renderCrumbs(app) {
 function drillOut() {
   if (!state.drilledApp) return;
   state.drilledApp = null;
-  state.heldLayout = null;
-  if (state.model) renderMap(state.model);
-}
-
-const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
-
-function holdLayout() {
-  if (!state.model || state.heldLayout) return;
-  const host = $("map");
-  const { items } = mapItems(state.model);
-  state.heldLayout = squarify(items, host.clientWidth, host.clientHeight);
-}
-
-function releaseLayout() {
-  if (!state.heldLayout) return;
-  state.heldLayout = null;
+  state.mapLayout = null;
   if (state.model) renderMap(state.model);
 }
 
@@ -1482,7 +1463,7 @@ function applyAppearance(prefs) {
 
 function setMetric(metric) {
   state.metric = metric;
-  state.heldLayout = null;
+  state.mapLayout = null;
   $("metric-cpu").setAttribute("aria-pressed", String(metric === "cpu"));
   $("metric-mem").setAttribute("aria-pressed", String(metric === "mem"));
   if (state.model) renderMap(state.model);
@@ -1653,17 +1634,17 @@ function wire() {
     const t = tileEl._tile;
     if (t.isOther) return;
     if (t.app) {
-      state.heldLayout = null;
+      state.mapLayout = null;
       state.drilledApp = t.app.id;
       openDetail(t.app.id);
       renderMap(state.model);
     }
   });
 
-  map.addEventListener("pointerenter", holdLayout);
+  map.addEventListener("pointerenter", () => { state.mapHeld = true; });
   map.addEventListener("pointerleave", () => {
+    state.mapHeld = false;
     hideTip();
-    releaseLayout();
   });
 
   map.addEventListener("mousemove", (ev) => {
@@ -1689,8 +1670,6 @@ function wire() {
   window.addEventListener("resize", () => {
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(() => {
-      // A resize invalidates any pinned geometry.
-      state.heldLayout = null;
       if (state.tab === "perf") renderPerf();
       else if (state.model) renderMap(state.model);
     });

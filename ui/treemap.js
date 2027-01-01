@@ -95,3 +95,28 @@ export function foldTail(items, maxTiles, otherLabel = "Everything else") {
     { id: "__other__", name: otherLabel, value, count: tail.length, isOther: true },
   ];
 }
+
+/** Keeps the map still between rearrangements.
+ *
+ *  Sizes change every second, and rearranging that often moved nearly every
+ *  block each time. So an arrangement stands for `every` milliseconds, or for
+ *  as long as `hold` is set; values stay live and only the geometry waits.
+ *  A block whose app has gone is dropped at once: it would show nothing true.
+ *
+ *  items must be unfolded, or an app slipping into the folded tail would leave
+ *  a hole. arrange: (items) => placed tiles, for when a new map is due. */
+export function settle(previous, items, { width, height, now, hold = false, every = 5000, arrange }) {
+  const stands =
+    previous?.tiles.length &&
+    previous.width === width && previous.height === height &&
+    (hold || now - previous.at < every);
+  if (!stands) return { width, height, at: now, tiles: arrange(items) };
+
+  const current = new Map(items.map((i) => [i.id, i]));
+  return {
+    ...previous,
+    tiles: previous.tiles
+      .filter((t) => t.isOther || current.has(t.id))
+      .map((t) => ({ ...t, ...current.get(t.id) })),
+  };
+}

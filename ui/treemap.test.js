@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { squarify, foldTail } from "./treemap.js";
+import { squarify, foldTail, settle } from "./treemap.js";
 
 const W = 800;
 const H = 500;
@@ -117,4 +117,51 @@ test("a tail with value in it is folded, not discarded", () => {
   assert.equal(folded.length, 2, "nothing to fold at this limit");
   const tight = foldTail([{ id: "a", value: 10 }, { id: "b", value: 5 }], 2);
   assert.equal(tight.length, 2);
+});
+
+/* ── Keeping still between rearrangements ────────────────────────────── */
+
+const size = { width: 400, height: 300 };
+const arrange = (items) => squarify(items.filter((i) => i.value > 0), size.width, size.height);
+const app = (id, value) => ({ id, name: id, value });
+const where = (layout) => Object.fromEntries(layout.tiles.map((t) => [t.id, [t.x, t.y, t.w, t.h]]));
+
+test("blocks stay put between rearrangements while their values update", () => {
+  const first = settle(null, [app("a", 9), app("b", 1)], { ...size, now: 0, arrange });
+  const next = settle(first, [app("a", 1), app("b", 9)], { ...size, now: 4000, arrange });
+  assert.deepEqual(where(next), where(first));
+  assert.deepEqual(next.tiles.map((t) => [t.id, t.value]), [["a", 1], ["b", 9]]);
+
+  const due = settle(next, [app("a", 1), app("b", 9)], { ...size, now: 5000, arrange });
+  assert.notDeepEqual(where(due), where(first));
+  assert.equal(due.at, 5000);
+});
+
+test("a block whose app closed goes at once, and a new app waits its turn", () => {
+  const first = settle(null, [app("a", 5), app("b", 5)], { ...size, now: 0, arrange });
+  const next = settle(first, [app("a", 5), app("new", 5)], { ...size, now: 1000, arrange });
+  assert.deepEqual(next.tiles.map((t) => t.id), ["a"]);
+  const due = settle(next, [app("a", 5), app("new", 5)], { ...size, now: 5000, arrange });
+  assert.deepEqual(due.tiles.map((t) => t.id).sort(), ["a", "new"]);
+});
+
+test("an app that goes idle for a moment keeps its block", () => {
+  const first = settle(null, [app("a", 5), app("b", 5)], { ...size, now: 0, arrange });
+  const next = settle(first, [app("a", 5), app("b", 0)], { ...size, now: 1000, arrange });
+  assert.deepEqual(next.tiles.map((t) => t.id).sort(), ["a", "b"]);
+});
+
+test("pointing at the map holds it; resizing it does not wait", () => {
+  const items = [app("a", 9), app("b", 1)];
+  const swapped = [app("a", 1), app("b", 9)];
+  const first = settle(null, items, { ...size, now: 0, arrange });
+  const held = settle(first, swapped, { ...size, now: 60000, hold: true, arrange });
+  assert.deepEqual(where(held), where(first));
+  const resized = settle(held, swapped, { ...size, width: 300, now: 60001, hold: true, arrange });
+  assert.equal(resized.at, 60001);
+});
+
+test("an empty map fills as soon as there is something to show", () => {
+  const empty = settle(null, [], { ...size, now: 0, arrange });
+  assert.equal(settle(empty, [app("a", 5)], { ...size, now: 1, arrange }).tiles.length, 1);
 });
