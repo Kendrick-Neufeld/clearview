@@ -37,6 +37,8 @@ const KEEP_COARSE: i64 = 31 * 86_400;
 /// Apps recorded per minute, by CPU and again by memory. Beyond a dozen or so
 /// nobody is reading the history of a process that used 0.1% of a core.
 const APPS_PER_BUCKET: usize = 10;
+/// And by graphics, network and disk, where only the culprit of a spike matters.
+const CULPRITS_PER_BUCKET: usize = 3;
 
 pub type Result<T> = std::result::Result<T, rusqlite::Error>;
 
@@ -151,10 +153,17 @@ impl Store {
         // disposable history. Incremental auto-vacuum lets pruning actually
         // return space instead of leaving the file permanently at its high-water
         // mark.
+        //
+        // Auto-vacuum has to be chosen before anything is written, and switching
+        // to WAL writes. A file created the other way round needs one rebuild;
+        // if something else has it open, the next start tries again.
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
+        if conn.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0))? == 0 {
+            let _ = conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+        }
 
         let store = Store { conn };
         store.migrate()?;
@@ -293,24 +302,30 @@ impl Store {
     ///
     /// The caller passes everything; this decides what is worth a row. Taking the
     /// top few by CPU *and* by memory means an app that is quietly holding two
-    /// gigabytes is not dropped just because it is using no processor.
+    /// gigabytes is not dropped just because it is using no processor. The
+    /// leaders in graphics, network and disk are kept for the same reason: a
+    /// download uses almost no processor, and is what a network spike is about.
     pub fn record_apps(&mut self, res: u32, t: i64, points: &[AppPoint]) -> Result<usize> {
         let mut chosen: Vec<&AppPoint> = Vec::new();
 
-        let mut by_cpu: Vec<&AppPoint> = points.iter().collect();
-        by_cpu.sort_unstable_by_key(|p| std::cmp::Reverse(p.cpu_pm));
-        chosen.extend(by_cpu.iter().take(APPS_PER_BUCKET).copied());
-
-        let mut by_mem: Vec<&AppPoint> = points.iter().collect();
-        by_mem.sort_unstable_by_key(|p| std::cmp::Reverse(p.mem_mb));
-        for p in by_mem.iter().take(APPS_PER_BUCKET) {
-            if !chosen.iter().any(|c| c.key == p.key) {
-                chosen.push(p);
+        type Value = fn(&AppPoint) -> u32;
+        let rankings: [(Value, usize); 5] = [
+            (|p| p.cpu_pm as u32, APPS_PER_BUCKET),
+            (|p| p.mem_mb, APPS_PER_BUCKET),
+            (|p| p.gpu_pm as u32, CULPRITS_PER_BUCKET),
+            (|p| p.net_kbps, CULPRITS_PER_BUCKET),
+            (|p| p.disk_kbps, CULPRITS_PER_BUCKET),
+        ];
+        for (value, keep) in rankings {
+            // An app that did nothing is not worth a row.
+            let mut ranked: Vec<&AppPoint> = points.iter().filter(|p| value(p) > 0).collect();
+            ranked.sort_unstable_by_key(|p| std::cmp::Reverse(value(p)));
+            for p in ranked.into_iter().take(keep) {
+                if !chosen.iter().any(|c| c.key == p.key) {
+                    chosen.push(p);
+                }
             }
         }
-
-        // Nothing at all is worth a row for an app that did nothing.
-        chosen.retain(|p| p.cpu_pm > 0 || p.mem_mb > 0);
 
         let tx = self.conn.transaction()?;
         {
@@ -350,13 +365,17 @@ impl Store {
     /// CPU and pressure are averaged because they are rates; memory is averaged
     /// too, since a mean is what a trend line should show. The source rows are
     /// left alone — pruning, not rolling up, is what removes them.
+    ///
+    /// A bucket is written once, when it closes, and never again: pruning
+    /// removes its source rows a few at a time, so folding it a second time
+    /// would replace the real average with one built from the leftovers.
     pub fn rollup_system(&self, from: u32, to: u32, now: i64) -> Result<usize> {
         let bucket = to as i64;
         // Only fold buckets that have closed, so a partial average is never
         // written and then never corrected.
         let cutoff = (now / bucket) * bucket;
         let n = self.conn.execute(
-            "INSERT OR REPLACE INTO system_series
+            "INSERT OR IGNORE INTO system_series
                (res, t, cpu_pm, mem_mb, swap_mb, psi_cpu_pm, psi_mem_pm, psi_io_pm,
                 gpu_pm, gpu2_pm, cpu_temp_c, gpu_temp_c, power_w, net_rx_kbps, net_tx_kbps,
                 disk_rd_kbps, disk_wr_kbps, disk_busy_pm)
@@ -390,21 +409,32 @@ impl Store {
     }
 
     /// The same fold for per-app rows.
+    ///
+    /// Only the leading apps get a row each minute, so an app is missing from
+    /// the minutes it was quiet. Rates are therefore divided by the minutes
+    /// recorded rather than the minutes the app appears in; otherwise one busy
+    /// minute in ten reads as ten busy minutes. Memory is a level, not a rate,
+    /// and keeps the average of what was seen.
     pub fn rollup_apps(&self, from: u32, to: u32, now: i64) -> Result<usize> {
         let bucket = to as i64;
         let cutoff = (now / bucket) * bucket;
         let n = self.conn.execute(
-            "INSERT OR REPLACE INTO app_series
+            "WITH recorded AS (
+                 SELECT t / ?3 AS bucket, COUNT(DISTINCT t) AS n
+                   FROM app_series WHERE res = ?1 AND t < ?4
+                  GROUP BY t / ?3
+             )
+             INSERT OR IGNORE INTO app_series
                (res, t, app_id, cpu_pm, mem_mb, gpu_pm, net_kbps, disk_kbps)
-             SELECT ?2, (t / ?3) * ?3, app_id,
-                    CAST(AVG(cpu_pm) AS INTEGER),
-                    CAST(AVG(mem_mb) AS INTEGER),
-                    CAST(AVG(gpu_pm) AS INTEGER),
-                    CAST(AVG(net_kbps) AS INTEGER),
-                    CAST(AVG(disk_kbps) AS INTEGER)
-               FROM app_series
-              WHERE res = ?1 AND t < ?4
-              GROUP BY (t / ?3), app_id",
+             SELECT ?2, r.bucket * ?3, s.app_id,
+                    SUM(s.cpu_pm) / r.n,
+                    CAST(AVG(s.mem_mb) AS INTEGER),
+                    SUM(s.gpu_pm) / r.n,
+                    SUM(s.net_kbps) / r.n,
+                    SUM(s.disk_kbps) / r.n
+               FROM app_series s JOIN recorded r ON r.bucket = s.t / ?3
+              WHERE s.res = ?1 AND s.t < ?4
+              GROUP BY r.bucket, s.app_id",
             params![from, to, bucket, cutoff],
         )?;
         Ok(n)
@@ -435,7 +465,10 @@ impl Store {
             [],
         )?;
 
-        self.conn.execute_batch("PRAGMA incremental_vacuum;")?;
+        // One page is freed per step, so the statement has to be run to its end.
+        let mut vacuum = self.conn.prepare("PRAGMA incremental_vacuum")?;
+        let mut rows = vacuum.query([])?;
+        while rows.next()?.is_some() {}
         Ok(removed)
     }
 
@@ -500,7 +533,7 @@ impl Store {
         rows.collect()
     }
 
-    /// The app that used the most processor in one bucket.
+    /// The app that used the most of something in one bucket, if any used it.
     ///
     /// This is what turns "something spiked at 17:32" into "Vesktop spiked at
     /// 17:32". Per-app rows exist only at minute resolution and coarser, so the
@@ -517,7 +550,7 @@ impl Store {
                 &format!(
                     "SELECT a.name, s.{column}
                        FROM app_series s JOIN app a ON a.id = s.app_id
-                      WHERE s.res = ?1 AND s.t = ?2
+                      WHERE s.res = ?1 AND s.t = ?2 AND s.{column} > 0
                       ORDER BY s.{column} DESC
                       LIMIT 1"
                 ),
@@ -630,6 +663,127 @@ mod tests {
         assert_eq!(rows.len(), 1, "an open bucket must not be written early");
         assert_eq!(rows[0].t, 0);
         assert_eq!(rows[0].cpu_pm, 100);
+        remove_db(&path);
+    }
+
+    /// Folding runs every minute while pruning eats a bucket's source rows from
+    /// the front. Re-folding what was left used to replace a good average with
+    /// one built from a single reading.
+    #[test]
+    fn a_finished_bucket_survives_its_source_rows_expiring() {
+        let (mut store, path) = temp_store("expiry");
+        let app = |cpu_pm| AppPoint {
+            key: "a".into(),
+            name: "A".into(),
+            cpu_pm,
+            mem_mb: 100,
+            gpu_pm: 0,
+            net_kbps: 0,
+            disk_kbps: 0,
+        };
+        // Ten minutes: busy for the first nine, idle in the last.
+        for m in 0..10 {
+            let cpu_pm = if m < 9 { 1000 } else { 10 };
+            let p = SystemPoint { t: m * 60, cpu_pm, cpu_temp_c: 90, ..Default::default() };
+            store.record_system(RES_MINUTE, &p).unwrap();
+            store.record_apps(RES_MINUTE, m * 60, &[app(cpu_pm)]).unwrap();
+        }
+        let fold = |now| {
+            store.rollup_system(RES_MINUTE, RES_COARSE, now).unwrap();
+            store.rollup_apps(RES_MINUTE, RES_COARSE, now).unwrap();
+            store.prune(now).unwrap();
+            store.rollup_system(RES_MINUTE, RES_COARSE, now).unwrap();
+            store.rollup_apps(RES_MINUTE, RES_COARSE, now).unwrap();
+        };
+        fold(600);
+        fold(KEEP_MINUTE + 540); // only the last, idle minute is still stored
+
+        assert_eq!(store.system_series(RES_COARSE, 0, 600).unwrap()[0].cpu_pm, 901);
+        assert_eq!(store.app_series("a", RES_COARSE, 0, 600).unwrap()[0].cpu_pm, 901);
+        remove_db(&path);
+    }
+
+    /// One busy minute in ten is a tenth of the work, not all of it.
+    #[test]
+    fn a_brief_burst_is_spread_over_the_whole_bucket() {
+        let (mut store, path) = temp_store("burst");
+        let app = |key: &str, cpu_pm| AppPoint {
+            key: key.into(),
+            name: key.into(),
+            cpu_pm,
+            mem_mb: 100,
+            gpu_pm: 0,
+            net_kbps: 0,
+            disk_kbps: 0,
+        };
+        for m in 0..10 {
+            let mut points = vec![app("steady", 200)];
+            if m == 0 {
+                points.push(app("burst", 1000));
+            }
+            store.record_apps(RES_MINUTE, m * 60, &points).unwrap();
+        }
+        store.rollup_apps(RES_MINUTE, RES_COARSE, 600).unwrap();
+        let burst = store.app_series("burst", RES_COARSE, 0, 600).unwrap()[0].clone();
+        assert_eq!((burst.cpu_pm, burst.mem_mb), (100, 100));
+        let top = store.top_app_in_bucket(RES_COARSE, 0, Metric::Cpu).unwrap();
+        assert_eq!(top, Some(("steady".into(), 200)));
+        remove_db(&path);
+    }
+
+    /// A downloader uses next to no processor or memory, and is exactly what a
+    /// network spike should be blamed on.
+    #[test]
+    fn a_light_app_moving_data_is_named_for_it() {
+        let (mut store, path) = temp_store("downloader");
+        let mut points: Vec<AppPoint> = (0..20)
+            .map(|i| AppPoint {
+                key: format!("app{i}"),
+                name: format!("App {i}"),
+                cpu_pm: 50,
+                mem_mb: 500,
+                gpu_pm: 0,
+                net_kbps: 0,
+                disk_kbps: 0,
+            })
+            .collect();
+        points.push(AppPoint {
+            key: "curl".into(),
+            name: "curl".into(),
+            cpu_pm: 1,
+            mem_mb: 5,
+            gpu_pm: 0,
+            net_kbps: 9000,
+            disk_kbps: 0,
+        });
+        store.record_apps(RES_MINUTE, 60, &points).unwrap();
+        let top = |m| store.top_app_in_bucket(RES_MINUTE, 60, m).unwrap();
+        assert_eq!(top(Metric::Network), Some(("curl".into(), 9000)));
+        assert_eq!(top(Metric::Gpu), None, "nobody used it, so nobody is to blame");
+        remove_db(&path);
+    }
+
+    /// Databases made before this was set correctly never gave space back.
+    #[test]
+    fn pruning_shrinks_new_and_existing_databases() {
+        let (store, path) = temp_store("vacuum");
+        drop(store);
+        for legacy in [false, true] {
+            remove_db(&path);
+            if legacy {
+                let c = Connection::open(&path).unwrap();
+                c.pragma_update(None, "journal_mode", "WAL").unwrap();
+                c.execute_batch("CREATE TABLE app (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL); INSERT INTO app VALUES (1,'k','n');").unwrap();
+            }
+            let store = Store::open(&path).unwrap();
+            for t in 0..5000 {
+                store.record_system(RES_FINE, &SystemPoint { t, ..Default::default() }).unwrap();
+            }
+            store.prune(1_000_000).unwrap();
+            let free: i64 =
+                store.conn.query_row("PRAGMA freelist_count", [], |r| r.get(0)).unwrap();
+            assert_eq!(free, 0, "legacy={legacy}");
+        }
         remove_db(&path);
     }
 
