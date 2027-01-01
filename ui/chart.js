@@ -247,9 +247,15 @@ export function drawSparkline(host, points, color, height = 34) {
   const peak = Math.max(...points.map((p) => p[1]), 1);
   const x = (t) => ((t - t0) / span) * width;
   const y = (v) => height - 2 - (v / peak) * (height - 4);
-  const d = points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ");
-  host.innerHTML = `<svg width="${width}" height="${height}">
-    <path d="${d} L${width},${height} L0,${height} Z" fill="${color}" opacity="0.10"/>
-    <path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
+  // One line per unbroken run, for the same reason as the full charts: nothing
+  // is known about the hours in between.
+  const paths = segmentByGaps(points).filter((run) => run.length > 1).map((run) => {
+    const d = run.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ");
+    return `<path d="${d} L${x(run.at(-1)[0]).toFixed(1)},${height} L${x(run[0][0]).toFixed(1)},${height} Z" fill="${color}" opacity="0.10"/>` +
+      `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  });
+  // Stretches with its panel, whose width follows the window.
+  host.innerHTML = `<svg width="100%" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
+    ${paths.join("")}
   </svg>`;
 }

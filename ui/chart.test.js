@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { momentLabel, niceTicks, timeLabel } from "./chart.js";
+import { drawSparkline, momentLabel, niceTicks, timeLabel } from "./chart.js";
 
 test("axis maxima round up to clean 1 / 2 / 5 steps", () => {
   // The cases that matter on screen: a percentage axis reads 0 / 50 / 100, and
@@ -50,4 +50,11 @@ test("time labels show the clock up close and the date further out", () => {
   assert.match(timeLabel(t, 7 * 86400), /^\d{1,2} [A-Z][a-z]{2,3}$/, "a week wants the date");
   assert.match(momentLabel(t, 86400), /^\d{2}:\d{2}$/, "within a day the clock is enough");
   assert.match(momentLabel(t, 7 * 86400), /^\d{1,2} [A-Z][a-z]{2,3} \d{2}:\d{2}$/, "a week needs both");
+});
+
+test("a small history chart leaves the hours without readings empty", () => {
+  const host = { clientWidth: 100, innerHTML: "" };
+  const points = [0, 60, 120, 36000, 36060, 36120].map((t) => [t, 5]);
+  drawSparkline(host, points, "#fff");
+  assert.equal(host.innerHTML.match(/stroke-width/g).length, 2);
 });
