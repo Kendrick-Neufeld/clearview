@@ -35,13 +35,22 @@ export function timeLabel(t, span) {
   const pad = (n) => String(n).padStart(2, "0");
   // Below two days, the clock is what matters; beyond it, the date is.
   if (span <= 48 * 3600) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return `${d.getDate()}/${d.getMonth() + 1}`;
+  // The month is spelled out: 5/1 is two different days depending on the reader.
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+/** A single moment: the clock alone while that is unambiguous, else with its day. */
+export function momentLabel(t, span) {
+  const clock = timeLabel(t, 0);
+  return span <= 86400 ? clock : `${timeLabel(t, Infinity)} ${clock}`;
 }
 
 /**
  * host: element to draw into.
  * opts: { series: [{name, color, points: [[t, v], …]}], yFormat, yMin, yMax,
- *         height, empty }
+ *         yUnit, height, empty }
+ * yUnit: size of the larger unit yFormat switches to, so that gridlines land on
+ *        round numbers of what is printed rather than of what is stored.
  */
 export function drawChart(host, opts) {
   const { series = [], yFormat = String, height = 150, empty = "No history yet" } = opts;
@@ -61,8 +70,10 @@ export function drawChart(host, opts) {
   // An explicit ceiling is a real quantity — installed memory, 100% — and must
   // be used exactly. Rounding it up the way an automatic axis is rounded puts
   // a 31 GB machine on a 40 GB scale and wastes a quarter of the frame.
-  const { max: autoMax, step } = niceTicks(opts.yMax ?? peak);
-  const yMax = opts.yMax ?? autoMax;
+  const unit = opts.yUnit && peak >= opts.yUnit ? opts.yUnit : 1;
+  const nice = niceTicks((opts.yMax ?? peak) / unit);
+  const step = nice.step * unit;
+  const yMax = opts.yMax ?? nice.max * unit;
 
   // Work out every label first, so the gutter can be sized to fit them.
   const ticks = [];

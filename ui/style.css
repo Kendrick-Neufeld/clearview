@@ -22,7 +22,7 @@
   /* Ink ----------------------------------------------------------- */
   --ink:           #ffffff;
   --ink-secondary: #c3c2b7;
-  --ink-muted:     #898781;
+  --ink-muted:     #a3a19a;
 
   /* Lines --------------------------------------------------------- */
   --hairline: #2c2c2a;
@@ -51,6 +51,11 @@
   --status-warning:  #fab219;
   --status-serious:  #ec835a;
   --status-critical: #d03b3b;
+
+  /* The same three as text, where a dot's colour is too faint to read. */
+  --status-warning-ink:  #fab219;
+  --status-serious-ink:  #ec835a;
+  --status-critical-ink: #f07272;
 
   /* Type ---------------------------------------------------------- */
   --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -95,10 +100,13 @@
   --surface-sunk: #f2f1ed;
   --ink:           #0b0b0b;
   --ink-secondary: #52514e;
-  --ink-muted:     #898781;
+  --ink-muted:     #676560;
   --hairline: #e1e0d9;
   --baseline: #c3c2b7;
   --ring:     rgba(11, 11, 11, 0.10);
+  --status-warning-ink:  #855300;
+  --status-serious-ink:  #b0410f;
+  --status-critical-ink: #b42626;
   --cat-1: #2a78d6;
   --cat-2: #eb6834;
   --cat-3: #1baf7a;
@@ -228,6 +236,12 @@ body {
 #verdict-sub {
   max-width: 236px;
   text-wrap: pretty;
+}
+
+/* With room for one line, the sentence gives way instead of pushing "Running"
+   onto a second row and doubling the height of the bar. */
+@media (min-width: 900px) {
+  .stats { flex-wrap: nowrap; }
 }
 
 /* The health verdict. Utilisation says how hard the machine is
@@ -405,7 +419,9 @@ body {
     opacity var(--dur) var(--ease);
 }
 
-.tile:focus-visible {
+.tile:focus-visible,
+.row:focus-visible,
+.proc-main:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: -2px;
 }
@@ -560,10 +576,7 @@ body {
   bottom: 0;
   width: min(440px, 92vw);
   background: var(--overlay);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border-left: 1px solid var(--hairline);
-  box-shadow: -16px 0 40px -24px rgba(0, 0, 0, 0.35);
   transform: translateX(100%);
   transition: transform var(--dur) var(--ease);
   display: flex;
@@ -571,7 +584,12 @@ body {
   z-index: 10;
 }
 
-.detail[data-open="true"] { transform: translateX(0); }
+/* The shadow belongs to the open panel; a closed one sits just off the edge,
+   where its shadow would still fall across the window. */
+.detail[data-open="true"] {
+  transform: translateX(0);
+  box-shadow: -16px 0 40px -24px rgba(0, 0, 0, 0.35);
+}
 
 .detail-head {
   padding: var(--s-5) var(--s-5) var(--s-4);
@@ -744,6 +762,10 @@ body {
 /* A failure has to be visible. Sitting forever on "Measuring…" hides
    the problem instead of reporting it. */
 .banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
   margin: 0;
   padding: var(--s-3) var(--s-6);
   background: var(--surface-sunk);
@@ -751,6 +773,8 @@ body {
   color: var(--ink-secondary);
   font-size: 12px;
 }
+
+.banner[hidden] { display: none; }
 
 .banner strong { color: var(--ink); font-weight: 500; }
 
@@ -905,7 +929,7 @@ body {
 
 .spike-row {
   display: grid;
-  grid-template-columns: 62px 56px 1fr;
+  grid-template-columns: 92px 72px 1fr;
   gap: var(--s-3);
   align-items: baseline;
   padding: 3px 0;
@@ -962,9 +986,9 @@ body {
 
 /* Temperature is a status, not a series: it gets the reserved status colours
    and always carries its number, never colour alone. */
-.hw-value[data-heat="warm"]   { color: var(--status-warning); }
-.hw-value[data-heat="hot"]    { color: var(--status-serious); }
-.hw-value[data-heat="urgent"] { color: var(--status-critical); }
+.hw-value[data-heat="warm"]   { color: var(--status-warning-ink); }
+.hw-value[data-heat="hot"]    { color: var(--status-serious-ink); }
+.hw-value[data-heat="urgent"] { color: var(--status-critical-ink); }
 
 .cores-head {
   display: flex;
@@ -1189,7 +1213,7 @@ body {
 }
 
 .danger:hover {
-  color: var(--status-critical);
+  color: var(--status-critical-ink);
   border-color: var(--status-critical);
 }
 
@@ -1261,12 +1285,16 @@ body {
   border: 1px solid var(--ring);
   border-radius: var(--radius);
   padding: 1px 7px;
-  margin-left: var(--s-2);
+  margin-top: var(--s-2);
   cursor: pointer;
   flex: none;
 }
 
-.proc-end:hover { color: var(--status-critical); border-color: var(--status-critical); }
+.proc-end:hover,
+.proc-end[data-armed="true"] {
+  color: var(--status-critical-ink);
+  border-color: var(--status-critical);
+}
 
 /* ===================================================================
    Detail panel: history disclosure and process filter

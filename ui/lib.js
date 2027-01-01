@@ -23,11 +23,11 @@ export function bytesText(b) {
 export const rateText = (kb) =>
   kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB/s` : `${Math.round(kb)} KB/s`;
 
-/** Describes the gap between stored samples, pluralised properly. */
+/** Describes the gap between stored samples, to follow the word "every". */
 export function describeStep(rows) {
   if (rows.length < 2) return "sample";
   const step = rows[1].t - rows[0].t;
-  const unit = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const unit = (n, word) => (n === 1 ? word : `${n} ${word}s`);
   if (step < 60) return unit(step, "second");
   if (step < 3600) return unit(Math.round(step / 60), "minute");
   return unit(Math.round(step / 3600), "hour");

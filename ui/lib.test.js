@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   arrangeApps, bytesText, contrastRatio, describeStep, escapeHtml, filterTree,
@@ -54,7 +55,7 @@ test("rates switch to megabytes only above a megabyte", () => {
 });
 
 test("sample spacing is pluralised", () => {
-  assert.equal(describeStep([{ t: 0 }, { t: 60 }]), "1 minute");
+  assert.equal(describeStep([{ t: 0 }, { t: 60 }]), "minute");
   assert.equal(describeStep([{ t: 0 }, { t: 120 }]), "2 minutes");
   assert.equal(describeStep([{ t: 0 }, { t: 5 }]), "5 seconds");
   assert.equal(describeStep([{ t: 0 }]), "sample");
@@ -238,4 +239,26 @@ test("the axis gutter grows with the longest label", () => {
   const wide = axisGutter(["0.0 MB/s", "48.8 MB/s", "195.3 MB/s"]);
   assert.ok(wide > narrow, "a wider label must reserve more room");
   assert.ok(wide >= "195.3 MB/s".length * 6, `${wide}px cannot hold "195.3 MB/s"`);
+});
+
+/* Small text is most of this interface, so the palette is held to the contrast
+   it needs (4.5:1) against every solid surface that text sits on. */
+test("small text is readable on every surface, in both themes", () => {
+  const css = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+  const block = (selector) => {
+    const body = css.slice(css.indexOf(`${selector} {`)).split("}")[0];
+    return Object.fromEntries([...body.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));
+  };
+  const dark = block(":root");
+  const light = { ...dark, ...block(':root[data-theme="light"]') };
+  const inks = ["--ink-muted", "--ink-secondary", "--status-warning-ink",
+    "--status-serious-ink", "--status-critical-ink"];
+  for (const [theme, t] of Object.entries({ dark, light })) {
+    for (const ink of inks) {
+      for (const ground of ["--plane", "--surface", "--surface-sunk", "--overlay"]) {
+        const ratio = contrastRatio(t[ink], t[ground]);
+        assert.ok(ratio >= 4.5, `${theme}: ${ink} on ${ground} is ${ratio.toFixed(2)}`);
+      }
+    }
+  }
 });

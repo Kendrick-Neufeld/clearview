@@ -16,7 +16,7 @@ from pathlib import Path
 GLOBALS = {
     # Language and runtime
     "Array", "Boolean", "Date", "Error", "JSON", "Map", "Math", "Number",
-    "Object", "Promise", "RegExp", "Set", "String", "Symbol", "WeakMap",
+    "Object", "Promise", "RegExp", "Set", "String", "Symbol", "URL", "WeakMap",
     "parseFloat", "parseInt", "isNaN", "isFinite", "decodeURIComponent",
     "encodeURIComponent", "structuredClone", "queueMicrotask",
     # Browser

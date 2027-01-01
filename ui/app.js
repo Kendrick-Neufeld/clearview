@@ -1,5 +1,5 @@
 import { squarify, foldTail } from "./treemap.js";
-import { drawChart, drawSparkline } from "./chart.js";
+import { drawChart, drawSparkline, momentLabel } from "./chart.js";
 import {
   arrangeApps, bytesText, describeStep, escapeHtml, filterTree, findGrowth,
   findSpikes, fmtBytes, fmtPct, inkOn, isApproximate, rateText,
@@ -16,8 +16,10 @@ const state = {
   drilledApp: null,  // app id when viewing inside one app
   selected: null,
   tiles: new Map(),     // key -> element, so tiles tween instead of flashing
-  expanded: new Set(),  // pids whose explanation is open
-  cmdlines: new Map(),  // pid -> argv, fetched once
+  // These three are keyed by procKey, because a pid alone gets reused.
+  expanded: new Set(),  // processes whose explanation is open
+  cmdlines: new Map(),  // argv, fetched once
+  procEnding: new Map(),// "confirm", or what became of closing it
   tab: "apps",          // "apps" | "perf"
   query: "",            // list filter text
   procQuery: "",        // filter within the selected app's processes
@@ -34,6 +36,8 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+const procKey = (node) => `${node.pid}:${node.key.start_time}`;
 
 /* ==================================================================
    Formatting
@@ -86,7 +90,7 @@ function renderSummary(m) {
   const real = m.apps.filter((a) => a.kind !== "Kernel");
   $("app-count").textContent = real.length;
   $("proc-count").textContent =
-    `${m.apps.reduce((a, b) => a + b.process_count, 0)} processes`;
+    `apps and services · ${m.apps.reduce((a, b) => a + b.process_count, 0)} processes`;
 
   renderVerdict(m, busy);
 }
@@ -206,8 +210,9 @@ function mapItems(m) {
 function renderMap(m) {
   const host = $("map");
   const { items, app } = mapItems(m);
-  const rect = host.getBoundingClientRect();
-  if (rect.width < 4 || rect.height < 4) return;
+  // The inside of the border, which is the box tiles are positioned in.
+  const { clientWidth: width, clientHeight: height } = host;
+  if (width < 4 || height < 4) return;
 
   $("map-empty").style.display = items.length ? "none" : "grid";
 
@@ -225,7 +230,7 @@ function renderMap(m) {
       .filter((it) => frozen.has(it.id))
       .map((it) => ({ ...it, ...pick(frozen.get(it.id), ["x", "y", "w", "h"]) }));
   } else {
-    laid = squarify(items, rect.width, rect.height);
+    laid = squarify(items, width, height);
   }
   const seen = new Set();
 
@@ -236,6 +241,7 @@ function renderMap(m) {
       el = document.createElement("div");
       el.className = "tile";
       el.tabIndex = 0;
+      el.setAttribute("role", "button");
       el.innerHTML = `<div class="tile-label"><span class="tile-name"></span><span class="tile-value num"></span></div>`;
       host.appendChild(el);
       state.tiles.set(t.id, el);
@@ -263,6 +269,7 @@ function renderMap(m) {
       : "";
 
     el._tile = t;
+    el.setAttribute("aria-label", `${t.name} ${valueTextFor(t)}`.trim());
   }
 
   for (const [id, el] of state.tiles) {
@@ -304,9 +311,8 @@ const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
 function holdLayout() {
   if (!state.model || state.heldLayout) return;
   const host = $("map");
-  const rect = host.getBoundingClientRect();
   const { items } = mapItems(state.model);
-  state.heldLayout = squarify(items, rect.width, rect.height);
+  state.heldLayout = squarify(items, host.clientWidth, host.clientHeight);
 }
 
 function releaseLayout() {
@@ -372,10 +378,15 @@ function renderList(m) {
     return;
   }
 
+  // Rebuilding the rows would drop keyboard focus once a second.
+  const focused = host.contains(document.activeElement) ? document.activeElement.dataset.id : null;
   host.innerHTML = "";
   for (const a of apps) {
     const row = document.createElement("div");
     row.className = "row";
+    row.tabIndex = 0;
+    row.dataset.id = a.id;
+    row.setAttribute("role", "button");
     row.setAttribute("aria-selected", String(state.selected === a.id));
 
     const sub = a.windows[0] || subtitleFor(a);
@@ -398,6 +409,7 @@ function renderList(m) {
     row.querySelector(".row-sub").textContent = sub;
     row.onclick = () => openDetail(a.id);
     host.appendChild(row);
+    if (a.id === focused) row.focus({ preventScroll: true });
   }
 }
 
@@ -417,6 +429,7 @@ function subtitleFor(a) {
 function openDetail(appId) {
   if (state.selected !== appId) {
     state.expanded.clear();
+    state.procEnding.clear();
     state.ending = null;
     state.procQuery = "";
   }
@@ -424,14 +437,20 @@ function openDetail(appId) {
   renderDetail();
   $("detail").dataset.open = "true";
   $("detail").setAttribute("aria-hidden", "false");
+  $("detail").inert = false;
+  $("detail-close").focus();
 }
 
 function closeDetail() {
+  const from = state.selected;
   state.selected = null;
   state.detailShell = null;
   $("detail").dataset.open = "false";
   $("detail").setAttribute("aria-hidden", "true");
+  $("detail").inert = true;
   if (state.model) renderList(state.model);
+  // Put the keyboard back where it came from.
+  [...$("list").children].find((row) => row.dataset.id === from)?.focus({ preventScroll: true });
 }
 
 /* The panel refreshes on the one-second tick, and rebuilding all of it
@@ -572,6 +591,7 @@ function renderHistory(app) {
 function renderProcessList(app) {
   const host = $("d-procs");
   if (!host) return;
+  const focused = host.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   host.innerHTML = "";
 
   const shown = filterTree(app.roots, state.procQuery);
@@ -582,6 +602,7 @@ function renderProcessList(app) {
     return;
   }
   for (const root of shown) renderProc(root, host, 0);
+  if (focused) host.querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
 }
 
 /* Closing an application.
@@ -675,20 +696,20 @@ async function endApp(app, targets, force) {
 
   const result = await invoke("terminate", { targets, force });
   if (!result) {
-    state.ending = { appId: app.id, stage: "confirm", message: "Could not reach the backend." };
+    state.ending = { appId: app.id, stage: "confirm", message: "Nothing was closed: Clearview could not send the request." };
     return renderDetail();
   }
 
-  if (result.refused.length) {
-    state.ending = {
-      appId: app.id,
-      stage: "confirm",
-      message: `Refused: ${result.refused.join("; ")}`,
-    };
+  // One reason is enough to read; twenty processes usually share it.
+  const refusal = result.refused.length
+    ? `${result.refused.length} of ${targets.length} could not be closed: ${result.refused[0]}.`
+    : "";
+  if (refusal && !result.signalled) {
+    state.ending = { appId: app.id, stage: "confirm", message: `Nothing was closed. ${refusal}` };
     return renderDetail();
   }
 
-  if (force) {
+  if (force && !refusal) {
     state.ending = null;
     return renderDetail();
   }
@@ -708,7 +729,7 @@ async function endApp(app, targets, force) {
   state.ending = {
     appId: app.id,
     stage: "stubborn",
-    message: `${left.length} ${left.length === 1 ? "process is" : "processes are"} still running. Forcing it means nothing gets saved.`,
+    message: `${left.length} ${left.length === 1 ? "process is" : "processes are"} still running. ${refusal} Forcing it means nothing gets saved.`,
   };
   renderDetail();
 }
@@ -789,45 +810,67 @@ function renderProc(node, host, depth) {
   // scannable. Whether it is open lives in state, not in the DOM: the panel
   // redraws every second as the numbers change, and reading the DOM for the
   // answer meant the text you were halfway through vanished each refresh.
+  const key = procKey(node);
   const main = el.querySelector(".proc-main");
   main.style.cursor = "pointer";
+  main.tabIndex = 0;
+  main.dataset.key = key;
   main.setAttribute("role", "button");
-  main.setAttribute("aria-expanded", String(state.expanded.has(node.pid)));
+  main.setAttribute("aria-expanded", String(state.expanded.has(key)));
 
-  if (state.expanded.has(node.pid)) {
+  if (state.expanded.has(key)) {
     el.appendChild(html(`<div class="proc-why">${escapeHtml(node.role.explanation)}</div>`));
     if (node.role.kind !== "Kernel") {
-      const end = html(`<button class="proc-end">Close this process</button>`);
-      end.onclick = async (ev) => {
-        ev.stopPropagation();
-        end.disabled = true;
-        end.textContent = "Closing…";
-        const targets = [{ pid: node.pid, start_time: node.key.start_time }];
-        const r = await invoke("terminate", { targets, force: false });
-        end.textContent = r?.refused.length ? r.refused[0] : "Asked it to close";
-      };
-      el.appendChild(html(`<div style="margin-top:var(--s-2)"></div>`)).appendChild(end);
+      // Two presses, like closing an app. The stage lives in state because the
+      // panel is redrawn every second and would otherwise forget it.
+      const stage = state.procEnding.get(key);
+      if (stage && stage !== "confirm") {
+        el.appendChild(html(`<div class="confirm-result">${escapeHtml(stage)}</div>`));
+      } else {
+        const armed = stage === "confirm";
+        const end = html(
+          `<button class="proc-end" data-key="end:${key}" data-armed="${armed}">${
+            armed ? "Press again to close it" : "Close this process"
+          }</button>`,
+        );
+        end.onclick = async () => {
+          state.procEnding.set(key, armed ? "Closing…" : "confirm");
+          renderDetail();
+          if (!armed) return;
+          const targets = [{ pid: node.pid, start_time: node.key.start_time }];
+          const r = await invoke("terminate", { targets, force: false });
+          state.procEnding.set(
+            key,
+            !r ? "Nothing was closed: Clearview could not send the request."
+              : r.refused.length ? `Not closed: ${r.refused[0]}.`
+              : "Asked it to close.",
+          );
+          renderDetail();
+        };
+        el.appendChild(end);
+      }
     }
-    const cmd = state.cmdlines.get(node.pid);
+    const cmd = state.cmdlines.get(key);
     if (cmd?.length) {
       el.appendChild(html(`<div class="proc-cmd">${escapeHtml(cmd.join(" ").slice(0, 400))}</div>`));
     }
   }
 
   main.onclick = async () => {
-    if (state.expanded.has(node.pid)) {
-      state.expanded.delete(node.pid);
+    if (state.expanded.has(key)) {
+      state.expanded.delete(key);
+      state.procEnding.delete(key);
       renderDetail();
       return;
     }
-    state.expanded.add(node.pid);
+    state.expanded.add(key);
     renderDetail();
     // Fetched once and cached, so reopening is instant and a refresh mid-read
     // does not re-ask the backend.
-    if (!state.cmdlines.has(node.pid)) {
+    if (!state.cmdlines.has(key)) {
       const cmd = await invoke("process_cmdline", { pid: node.pid });
-      state.cmdlines.set(node.pid, cmd || []);
-      if (state.expanded.has(node.pid)) renderDetail();
+      state.cmdlines.set(key, cmd || []);
+      if (state.expanded.has(key)) renderDetail();
     }
   };
 
@@ -857,14 +900,15 @@ async function loadHistory() {
     renderPerf();
     return;
   }
+  const spanSecs = state.span;
   const [rows, cpu, memory, gpu, network, disk] = await Promise.all([
-    invoke("system_history", { spanSecs: state.span }),
-    invoke("spikes", { spanSecs: state.span, metric: "cpu" }),
-    invoke("spikes", { spanSecs: state.span, metric: "memory" }),
-    invoke("spikes", { spanSecs: state.span, metric: "gpu" }),
-    invoke("spikes", { spanSecs: state.span, metric: "network" }),
-    invoke("spikes", { spanSecs: state.span, metric: "disk" }),
+    invoke("system_history", { spanSecs }),
+    ...["cpu", "memory", "gpu", "network", "disk"].map((metric) =>
+      invoke("spikes", { spanSecs, metric })),
   ]);
+  // A month takes longer to read than an hour. If the range was changed while
+  // this was loading, the answer is to a question no longer being asked.
+  if (state.span !== spanSecs) return;
   state.history = rows || [];
   state.spikes = {
     cpu: cpu || [],
@@ -901,7 +945,7 @@ function renderPerf() {
       ? ` — last ${rows.length} second${rows.length === 1 ? "" : "s"}, updating every second`
       : " — starting"
     : rows.length
-      ? ` — ${rows.length} readings · one point every ${describeStep(rows)}`
+      ? ` — ${rows.length} readings, one every ${describeStep(rows)}`
       : "";
 
   const empty = live
@@ -965,12 +1009,22 @@ function renderPerf() {
   const gpuSpikes = live
     ? liveSpikes(rows, (p) => p.gpu, (p) => p.gpuApp, (p) => p.gpuAppPct)
     : state.spikes.gpu;
+  const builtIn = {
+    name: "Built-in GPU",
+    color: cssVar("--cat-1"),
+    points: at((r) => [r.t, r.gpu], (r) => [r.t, pmPct(r.gpu_pm)]),
+  };
+  const card = {
+    name: state.model?.gpus.find((g) => !g.busy_from_clients)?.name ?? "Graphics card",
+    color: cssVar("--cat-2"),
+    points: at((r) => [r.t, r.gpu2], (r) => [r.t, pmPct(r.gpu2_pm)]),
+  };
+  // A card that was never busy is either absent or asleep: no line for it.
+  const gpuSeries = [builtIn, card].filter((s) => s === builtIn || s.points.some((p) => p[1] > 0));
+  const both = gpuSeries.length > 1;
+  fillLegend($("gpu-legend"), both ? gpuSeries : []);
   drawChart($("chart-gpu"), {
-    series: [{
-      name: "Graphics",
-      color: cssVar("--cat-1"),
-      points: at((r) => [r.t, r.gpu], (r) => [r.t, pmPct(r.gpu_pm)]),
-    }],
+    series: gpuSeries,
     yMax: 100,
     yFormat: (v) => `${Math.round(v)}%`,
     height: 168,
@@ -979,6 +1033,8 @@ function renderPerf() {
   });
   renderSpikes($("spikes-gpu"), gpuSpikes, {
     live,
+    heading: both ? "Biggest bursts on the built-in GPU" : undefined,
+    note: both ? "Per-app figures cover the built-in GPU only; the graphics card does not report them." : null,
     format: (v) => `${fmtPct(live ? v : pmPct(v))}%`,
     appFormat: (v) => `${fmtPct(live ? v : pmPct(v))}% of the GPU`,
   });
@@ -1001,6 +1057,7 @@ function renderPerf() {
         points: at((r) => [r.t, r.txKb], (r) => [r.t, r.net_tx_kbps]),
       },
     ],
+    yUnit: 1024,
     // One unit for the whole axis, chosen from its top value.
     yFormat: (v, max) =>
       (max ?? v) >= 1024
@@ -1020,7 +1077,7 @@ function renderPerf() {
     heading: "Busiest moments",
     format: (v) => rateText(v),
     appFormat: (v) => `${rateText(v)} over TCP`,
-    note: "Per-app figures count TCP only — UDP, and so most modern browser traffic, keeps no per-socket counter. The graph above counts everything, so it reads higher.",
+    note: "Per-app figures miss traffic sent over UDP, which includes much of what browsers do. The graph counts everything, so it reads higher.",
   });
 
   // ---- Disk -----------------------------------------------------------
@@ -1029,7 +1086,7 @@ function renderPerf() {
     : state.spikes.disk;
   const busiest = state.model?.disks?.reduce((a, d) => Math.max(a, d.busy), 0) ?? 0;
   $("disk-note").textContent = state.model?.disks?.length
-    ? `${state.model.disks.map((d) => d.name).join(", ")} — ${Math.round(busiest * 100)}% of the time with work in flight`
+    ? `${state.model.disks.map((d) => d.name).join(", ")} — busy ${Math.round(busiest * 100)}% of the time`
     : "";
   drawChart($("chart-disk"), {
     series: [
@@ -1044,6 +1101,7 @@ function renderPerf() {
         points: at((r) => [r.t, r.wrKb], (r) => [r.t, r.disk_wr_kbps]),
       },
     ],
+    yUnit: 1024,
     yFormat: (v, max) =>
       (max ?? v) >= 1024 ? `${(v / 1024).toFixed(1)} MB/s` : `${Math.round(v)} KB/s`,
     height: 168,
@@ -1059,8 +1117,8 @@ function renderPerf() {
     live,
     heading: "Heaviest moments",
     format: (v) => rateText(v),
-    appFormat: (v) => `${rateText(v)} through the kernel`,
-    note: "Per-app figures are what each program asked the kernel for. The graph above is what the drive actually did, so cached reads appear in one and not the other.",
+    appFormat: (v) => `${rateText(v)} requested`,
+    note: "Per-app figures are what each program asked for. The graph is what the drive did, so anything answered from memory appears only in the first.",
   });
 
   // ---- Pressure -------------------------------------------------------
@@ -1087,7 +1145,8 @@ function markersFor(spikes, valueOf) {
   return spikes.map((s) => ({
     t: s.t,
     v: valueOf(s),
-    color: cssVar("--cat-2"),
+    // Ink, not a series colour: orange already means Up, Write or a second GPU.
+    color: cssVar("--ink"),
     label: s.app || null,
   }));
 }
@@ -1113,13 +1172,13 @@ function renderHardware() {
 
   const facts = [];
   if (m.thermals.cpu_package_c != null) {
-    facts.push(["Package", `${Math.round(m.thermals.cpu_package_c)}°C`, heat(m.thermals.cpu_package_c)]);
+    facts.push(["Temperature", `${Math.round(m.thermals.cpu_package_c)}°C`, heat(m.thermals.cpu_package_c)]);
   }
-  if (m.power_w != null) facts.push(["Drawing", `${m.power_w.toFixed(1)} W`, null]);
+  if (m.power_w != null) facts.push(["Power", `${m.power_w.toFixed(1)} W`, null]);
   if (m.core_mhz?.length) {
     const peak = Math.max(...m.core_mhz);
     const avg = Math.round(m.core_mhz.reduce((a, b) => a + b, 0) / m.core_mhz.length);
-    facts.push(["Clock", `${(avg / 1000).toFixed(1)} GHz avg`, null]);
+    facts.push(["Clock", `${(avg / 1000).toFixed(1)} GHz average`, null]);
     facts.push(["Peak", `${(peak / 1000).toFixed(1)} GHz`, null]);
   }
   if (m.thermals.nvme_c != null) {
@@ -1195,12 +1254,13 @@ function renderGpuHardware() {
   // Say where the number comes from. Summed client time misses work the driver
   // cannot attribute, so it is a floor rather than a measurement.
   $("gpu-note").textContent = integrated
-    ? "built-in GPU — summed from what each program reports, so a slight underestimate"
+    ? "the built-in GPU is added up from what each program reports, so it reads slightly low"
     : "";
 
   host.innerHTML = m.gpus
     .map((g) => {
-      const bits = [`<span class="hw-label">${escapeHtml(g.name)}</span>`];
+      const name = g.busy_from_clients ? "Built-in GPU" : g.name;
+      const bits = [`<span class="hw-label">${escapeHtml(name)}</span>`];
       if (g.busy != null) bits.push(`<span class="hw-value">${Math.round(g.busy * 100)}%</span>`);
       if (g.temp_c != null) {
         bits.push(`<span class="hw-value" ${
@@ -1223,13 +1283,11 @@ function renderSpikes(host, spikes, opts) {
     .slice()
     .sort((a, b) => b.value - a.value)
     .map((s) => {
-      const when = new Date(s.t * 1000);
-      const clock = `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
       const who = s.app
         ? `${escapeHtml(s.app)} <em>— ${opts.appFormat(s.app_value)}</em>`
         : `<em>${escapeHtml(opts.unattributed || "no per-app record for this moment")}</em>`;
       return `<div class="spike-row">
-        <span class="spike-time">${clock}</span>
+        <span class="spike-time">${momentLabel(s.t, state.span)}</span>
         <span class="spike-value">${opts.format(s.value)}</span>
         <span class="spike-app">${who}</span>
       </div>`;
@@ -1244,7 +1302,7 @@ function renderSpikes(host, spikes, opts) {
     ? "Measured at the moment of each event."
     : `Attributed to the busiest app in the surrounding ${
         window >= 600 ? "ten minutes" : "minute"
-      } — the finest per-app detail kept this far back. Use Live for exact attribution.`;
+      }, the finest detail kept this far back. Live names the exact app.`;
 
   host.innerHTML = `<div class="spikes-head">${opts.heading || "Biggest bursts"}</div>${rows}` +
     `<div class="spike-note">${opts.note ? `${opts.note} ` : ""}${provenance}</div>`;
@@ -1327,16 +1385,19 @@ async function invoke(cmd, args) {
     // Surface it rather than sitting on "Measuring…" forever. A denied
     // command usually means a missing capability, which is invisible
     // otherwise.
-    fail(`Could not reach the backend (${cmd}): ${err}`);
+    fail(`Clearview's window could not reach its sampler (${cmd}): ${err}`);
     return null;
   }
 }
 
-function fail(message) {
+function fail(message, title = "Something went wrong.") {
   const el = $("banner");
   if (!el) return;
   el.hidden = false;
-  el.innerHTML = `<strong>Something is not connected.</strong> ${escapeHtml(message)}`;
+  el.innerHTML =
+    `<span><strong>${escapeHtml(title)}</strong> ${escapeHtml(message)}</span>` +
+    `<button class="ghost">Dismiss</button>`;
+  el.querySelector("button").onclick = () => { el.hidden = true; };
 }
 
 /* ==================================================================
@@ -1381,12 +1442,10 @@ function applyAppearance(prefs) {
 
   $("toggle-translucent").setAttribute("aria-pressed", String(!!prefs.translucent));
   $("toggle-theme").setAttribute("aria-pressed", String(prefs.theme === "light"));
-  $("toggle-theme").textContent = prefs.theme === "light" ? "Dark" : "Light";
 
   const side = prefs.layout === "side";
   $("view-apps").dataset.layout = side ? "side" : "stacked";
   $("toggle-layout").setAttribute("aria-pressed", String(side));
-  $("toggle-layout").textContent = side ? "Stacked" : "Side by side";
 
   // Tiles cache no colour, but the map reads its hues from CSS at paint
   // time, so it has to be redrawn when the palette underneath changes.
@@ -1429,17 +1488,18 @@ function recordLive(model) {
       (a.totals.disk_read_bps + a.totals.disk_write_bps),
   )[0];
   const integrated = model.gpus.find((g) => g.busy_from_clients);
+  const discrete = model.gpus.find((g) => !g.busy_from_clients);
 
   state.live.push({
     t: Math.floor(Date.now() / 1000),
     cpu: (model.cpu_busy ?? 0) * 100,
     memGb: (model.mem.total - model.mem.available) / 1024 ** 3,
     gpu: (integrated?.busy ?? 0) * 100,
+    gpu2: (discrete?.busy ?? 0) * 100,
     rxKb: model.interfaces.reduce((a, i) => a + i.rx_bps, 0) / 1024,
     txKb: model.interfaces.reduce((a, i) => a + i.tx_bps, 0) / 1024,
     rdKb: model.disks.reduce((a, d) => a + d.read_bps, 0) / 1024,
     wrKb: model.disks.reduce((a, d) => a + d.write_bps, 0) / 1024,
-    diskBusy: model.disks.reduce((a, d) => Math.max(a, d.busy), 0) * 100,
     diskApp: byDisk ? byDisk.name : null,
     diskAppKb: byDisk
       ? (byDisk.totals.disk_read_bps + byDisk.totals.disk_write_bps) / 1024
@@ -1493,9 +1553,10 @@ function noteWindowSource(model) {
   if (model.window_source || state.warnedNoWindows) return;
   state.warnedNoWindows = true;
   fail(
-    "No compositor could be queried for window information, so applications " +
-    "cannot be separated from background processes and may be grouped with " +
-    "whatever launched them. Hyprland and niri are supported.",
+    "Your desktop does not share its window list, so apps are mixed in with " +
+    "background processes and may be grouped with whatever started them. " +
+    "This works on Hyprland and niri.",
+    "Apps cannot be told apart.",
   );
 }
 
@@ -1597,6 +1658,12 @@ function wire() {
   map.addEventListener("mouseleave", hideTip);
 
   document.addEventListener("keydown", (ev) => {
+    // Rows, blocks and processes act as buttons, so they answer to the keys
+    // a real button would.
+    if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches(".row, .tile, .proc-main")) {
+      ev.preventDefault();
+      return ev.target.click();
+    }
     if (ev.key !== "Escape") return;
     if (state.drilledApp) drillOut();
     else closeDetail();
