@@ -9,7 +9,7 @@ license=('GPL-3.0-or-later')
 
 # webkit2gtk-4.1 renders the interface; iproute2 provides `ss`, which is how
 # per-application network figures are read.
-depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'sqlite' 'iproute2' 'hicolor-icon-theme')
+depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'iproute2' 'hicolor-icon-theme')
 makedepends=('cargo' 'librsvg' 'pkgconf')
 optdepends=(
   'nvidia-utils: statistics for a discrete NVIDIA graphics card'
