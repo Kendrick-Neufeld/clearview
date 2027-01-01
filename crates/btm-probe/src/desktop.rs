@@ -11,6 +11,8 @@ pub struct DesktopEntry {
     /// The `foo` in `foo.desktop`; for most modern apps this is a reverse-DNS id.
     pub id: String,
     pub name: String,
+    /// What the program says it is for, in its own words.
+    pub comment: Option<String>,
     pub icon: Option<String>,
     /// Matches the window class the app sets at runtime.
     pub wm_class: Option<String>,
@@ -132,6 +134,7 @@ fn parse_entry(path: &Path) -> Option<DesktopEntry> {
     let mut e = DesktopEntry {
         id,
         name: String::new(),
+        comment: None,
         icon: None,
         wm_class: None,
         exec_name: None,
@@ -153,6 +156,7 @@ fn parse_entry(path: &Path) -> Option<DesktopEntry> {
         match key.trim() {
             // Ignore localised variants like `Name[de]`; we want the default.
             "Name" if e.name.is_empty() => e.name = value.trim().to_string(),
+            "Comment" => e.comment = Some(value.trim().to_string()),
             "Icon" => e.icon = Some(value.trim().to_string()),
             "StartupWMClass" => e.wm_class = Some(value.trim().to_string()),
             "Exec" if e.exec_name.is_none() => e.exec_name = exec_basename(value),

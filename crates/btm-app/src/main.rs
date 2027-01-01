@@ -48,6 +48,14 @@ async fn process_cmdline(pid: i32) -> Vec<String> {
     btm_probe::process::read_cmdline(pid)
 }
 
+/// What the package manager says a program is, for the apps whose model entry
+/// does not already say. Asked once per app, when its panel opens.
+#[tauri::command]
+async fn package_about(pid: i32) -> Option<String> {
+    let package = btm_probe::package::of_process(pid)?;
+    btm_model::about::from_package(&package.program, &package.name, &package.description)
+}
+
 /// Machine history over the last `span_secs`, at whichever resolution suits
 /// that span.
 #[tauri::command]
@@ -395,6 +403,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             latest_snapshot,
             process_cmdline,
+            package_about,
             machine_info,
             system_history,
             app_history,

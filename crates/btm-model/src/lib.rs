@@ -9,6 +9,7 @@
 //!    is per-process rather than per-subtree.
 //! 3. Nothing says why a process exists, even though its command line says so.
 
+pub mod about;
 pub mod cgroup;
 pub mod identity;
 pub mod roles;
@@ -89,6 +90,9 @@ pub struct App {
     pub id: String,
     /// What to call it on screen.
     pub name: String,
+    /// One sentence on what it is for, when it is known without asking the
+    /// package manager, which is too slow to do for every app every second.
+    pub about: Option<String>,
     pub icon: Option<String>,
     pub kind: AppKind,
     /// How the grouping was determined, so the interface can qualify weak matches
@@ -279,6 +283,9 @@ fn build_app(
             (None, AppKind::Kernel) => "Kernel".to_string(),
             (None, _) => id.clone(),
         },
+        about: about::builtin(&id)
+            .map(str::to_string)
+            .or_else(|| about::sentence(entry?.comment.as_deref()?)),
         icon: entry.and_then(|e| e.icon.clone()),
         id,
         kind,

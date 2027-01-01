@@ -11,6 +11,7 @@ pub mod disk;
 pub mod desktop;
 pub mod gpu;
 pub mod net;
+pub mod package;
 pub mod process;
 pub mod sampler;
 pub mod sensors;

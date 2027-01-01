@@ -19,6 +19,7 @@ const state = {
   // These three are keyed by procKey, because a pid alone gets reused.
   expanded: new Set(),  // processes whose explanation is open
   cmdlines: new Map(),  // argv, fetched once
+  abouts: new Map(),    // app id -> the package manager's description, fetched once
   procEnding: new Map(),// "confirm", or what became of closing it
   tab: "apps",          // "apps" | "perf"
   query: "",            // list filter text
@@ -473,11 +474,29 @@ function renderDetail() {
     app.windows[0] ||
     `${KIND_LABEL[app.kind]} · ${app.process_count} process${app.process_count === 1 ? "" : "es"}`;
 
+  renderAbout(app);
+
   if (state.detailShell !== app.id) buildDetailShell(app);
 
   renderFacts(app);
   renderActions(app, $("d-actions"));
   renderProcessList(app);
+}
+
+/* What the app is for. Most say so themselves; the package manager is asked
+ * about the rest, once, because asking takes longer than a refresh should. */
+function renderAbout(app) {
+  const text = app.about || state.abouts.get(app.id);
+  $("detail-about").textContent = text || "";
+  $("detail-about").hidden = !text;
+  if (app.about || state.abouts.has(app.id)) return;
+
+  state.abouts.set(app.id, null);
+  invoke("package_about", { pid: app.roots[0].pid }).then((found) => {
+    state.abouts.set(app.id, found);
+    const now = currentApp();
+    if (found && now) renderAbout(now);
+  });
 }
 
 /** The app the panel is showing, re-read rather than closed over: a handler
