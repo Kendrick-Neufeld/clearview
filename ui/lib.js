@@ -127,6 +127,14 @@ export function findGrowth(points, pick, { limit = 5, floor = 0.1 } = {}) {
     .sort((a, b) => a.t - b.t);
 }
 
+/* ── Temperature ─────────────────────────────────────────────────────── */
+
+/* Readings as chart points, leaving out the moments without one. A sleeping
+   graphics card reports nothing, which is stored as zero, and a line down to
+   0°C would be a temperature nobody measured. */
+export const temperaturePoints = (rows, pick) =>
+  rows.filter((r) => pick(r) > 0).map((r) => [r.t, pick(r)]);
+
 /* ── Ordering ────────────────────────────────────────────────────────── */
 
 /* Filters and orders the application list.

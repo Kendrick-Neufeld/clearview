@@ -2,7 +2,7 @@ import { squarify, foldTail, settle } from "./treemap.js";
 import { drawChart, drawSparkline, momentLabel } from "./chart.js";
 import {
   arrangeApps, bytesText, describeStep, escapeHtml, filterTree, findGrowth,
-  findSpikes, fmtBytes, fmtPct, inkOn, isApproximate, rateText,
+  findSpikes, fmtBytes, fmtPct, inkOn, isApproximate, rateText, temperaturePoints,
 } from "./lib.js";
 
 /* ==================================================================
@@ -1040,6 +1040,34 @@ function renderPerf() {
   });
   renderGpuHardware();
 
+  // ---- Temperature ----------------------------------------------------
+  const temps = [
+    {
+      name: "Processor",
+      color: cssVar("--cat-1"),
+      points: temperaturePoints(rows, (r) => (live ? r.cpuTemp : r.cpu_temp_c)),
+    },
+    {
+      name: card.name,
+      color: cssVar("--cat-2"),
+      points: temperaturePoints(rows, (r) => (live ? r.gpuTemp : r.gpu_temp_c)),
+    },
+  ].filter((s) => s.points.length);
+  // Past the finest history each point stands for a stretch of time, and the
+  // stretch is remembered by its hottest moment, since an average hides heat.
+  const summarised = !live && rows.length > 1 && rows[1].t - rows[0].t >= 60;
+  $("temp-note").textContent = summarised
+    ? `the hottest moment of every ${describeStep(rows)}`
+    : "";
+  fillLegend($("temp-legend"), temps.length > 1 ? temps : []);
+  drawChart($("chart-temp"), {
+    series: temps,
+    yMax: 100,
+    yFormat: (v) => `${Math.round(v)}°C`,
+    height: 168,
+    empty: rows.length > 1 ? "This computer does not report its temperature." : empty,
+  });
+
   // ---- Network --------------------------------------------------------
   const netSpikes = live
     ? liveSpikes(rows, (p) => p.rxKb + p.txKb, (p) => p.netApp, (p) => p.netAppKb)
@@ -1497,6 +1525,8 @@ function recordLive(model) {
     memGb: (model.mem.total - model.mem.available) / 1024 ** 3,
     gpu: (integrated?.busy ?? 0) * 100,
     gpu2: (discrete?.busy ?? 0) * 100,
+    cpuTemp: model.thermals.cpu_package_c,
+    gpuTemp: discrete?.temp_c,
     rxKb: model.interfaces.reduce((a, i) => a + i.rx_bps, 0) / 1024,
     txKb: model.interfaces.reduce((a, i) => a + i.tx_bps, 0) / 1024,
     rdKb: model.disks.reduce((a, d) => a + d.read_bps, 0) / 1024,

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   arrangeApps, bytesText, contrastRatio, describeStep, escapeHtml, filterTree,
-  findGrowth, findSpikes, fmtBytes, inkOn, isApproximate, rateText,
+  findGrowth, findSpikes, fmtBytes, inkOn, isApproximate, rateText, temperaturePoints,
 } from "./lib.js";
 
 /* ── Colour ──────────────────────────────────────────────────────────── */
@@ -261,4 +261,17 @@ test("small text is readable on every surface, in both themes", () => {
       }
     }
   }
+});
+
+/* ── Temperature ─────────────────────────────────────────────────────── */
+
+test("a card that was asleep leaves a gap, not a plunge to zero", () => {
+  const rows = [50, 51, 0, 0, 0, 0, 60, 61].map((c, i) => ({ t: i * 60, c }));
+  const points = temperaturePoints(rows, (r) => r.c);
+  assert.deepEqual(points.map((p) => p[1]), [50, 51, 60, 61]);
+  assert.equal(segmentByGaps(points).length, 2);
+});
+
+test("a missing sensor gives no points at all", () => {
+  assert.deepEqual(temperaturePoints([{ t: 1 }, { t: 2, c: null }, { t: 3, c: 0 }], (r) => r.c), []);
 });
