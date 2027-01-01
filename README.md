@@ -1,4 +1,4 @@
-# bettertaskmanager
+# Clearview
 
 A Linux task manager built around one idea: the answer to *"what is my computer
 doing?"* should be visible, not derived.
@@ -17,8 +17,9 @@ them hard to read:
 
 ## Status
 
-**M1–M3, M5 and M6 complete** — acquisition and the model, verified against real applications.
-On this machine 377 processes resolve to 61 apps.
+Working, and in daily use on Hyprland. niri support is written but has not been
+confirmed on a real niri session. On the machine it was built on, 377 processes
+resolve to 61 apps.
 
 ```bash
 cargo build --release
@@ -72,8 +73,8 @@ On Arch there is a PKGBUILD in `packaging/arch/`.
 ## Building and checking
 
 ```bash
-cargo test --release      # 34 tests across the Rust crates
-./check-ui.sh             # parses every UI module, lints references, runs 40 tests
+cargo test --release      # the Rust crates
+./check-ui.sh             # parses every UI module, lints references, runs the tests
 cargo build --release
 ```
 
