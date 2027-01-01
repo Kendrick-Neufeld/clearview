@@ -16,7 +16,7 @@
         "minHeight": 520,
         "decorations": true,
         "label": "main",
-        "transparent": true
+        "create": false
       }
     ],
     "security": {

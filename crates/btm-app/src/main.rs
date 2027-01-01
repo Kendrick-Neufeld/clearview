@@ -12,7 +12,7 @@ use btm_probe::{Sampler, conf, sampler::SamplerConfig, wm};
 use btm_store::{AppSeriesRow, Store, SystemPoint};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 /// How often the foreground view refreshes. Fast enough to feel live, slow enough
 /// that the monitor is not itself a notable process.
@@ -329,6 +329,48 @@ async fn machine_info() -> serde_json::Value {
     })
 }
 
+/// Its presence means the window should be see-through. A file rather than a
+/// page preference, because the window is created before any page is loaded.
+fn translucent_marker(app: &tauri::AppHandle) -> tauri::Result<std::path::PathBuf> {
+    Ok(app.path().app_config_dir()?.join("translucent"))
+}
+
+/// Remembers the choice and reopens the window, since GTK fixes whether a window
+/// can be see-through at the moment it is created.
+#[tauri::command]
+async fn set_translucent(app: tauri::AppHandle, on: bool) -> Result<(), String> {
+    let marker = translucent_marker(&app).map_err(|e| e.to_string())?;
+    if on {
+        let dir = marker.parent().expect("the marker is inside the config directory");
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&marker, ""))
+            .map_err(|e| e.to_string())?;
+    } else if marker.exists() {
+        std::fs::remove_file(&marker).map_err(|e| e.to_string())?;
+    }
+    app.request_restart();
+    Ok(())
+}
+
+/// Opens the window, see-through only if that was asked for.
+///
+/// A see-through window is wiped to nothing before every partial redraw, and on
+/// some drivers only the redrawn part comes back: the rest flickers between the
+/// page and the wallpaper. A solid window has nothing to wipe.
+fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let translucent = translucent_marker(app)?.exists();
+    let mut window =
+        tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+            .transparent(translucent)
+            .initialization_script(format!("window.__TRANSLUCENT__ = {translucent};"));
+    if !translucent {
+        // The dark theme's page colour, so opening does not flash white.
+        window = window.background_color(tauri::window::Color(13, 13, 13, 255));
+    }
+    window.build()?;
+    Ok(())
+}
+
 fn main() {
     // Pin the program name before any GTK initialisation.
     //
@@ -359,10 +401,12 @@ fn main() {
             history_status,
             spikes,
             terminate,
-            still_running
+            still_running,
+            set_translucent
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            open_window(&handle)?;
             let state = state.clone();
             std::thread::spawn(move || sample_loop(handle, state));
             Ok(())

@@ -1434,13 +1434,14 @@ function releaseOrder() {
 
 function applyAppearance(prefs) {
   const root = document.documentElement;
-  if (prefs.translucent) root.dataset.translucent = "true";
-  else delete root.dataset.translucent;
+  // Decided before the page loads, by how the window itself was created.
+  const translucent = Boolean(window.__TRANSLUCENT__);
+  if (translucent) root.dataset.translucent = "true";
 
   if (prefs.theme === "light") root.dataset.theme = "light";
   else delete root.dataset.theme;
 
-  $("toggle-translucent").setAttribute("aria-pressed", String(!!prefs.translucent));
+  $("toggle-translucent").setAttribute("aria-pressed", String(translucent));
   $("toggle-theme").setAttribute("aria-pressed", String(prefs.theme === "light"));
 
   const side = prefs.layout === "side";
@@ -1614,12 +1615,8 @@ function wire() {
     applyAppearance(p);
   };
 
-  $("toggle-translucent").onclick = () => {
-    const p = loadPrefs();
-    p.translucent = !p.translucent;
-    savePrefs(p);
-    applyAppearance(p);
-  };
+  $("toggle-translucent").onclick = () =>
+    invoke("set_translucent", { on: !window.__TRANSLUCENT__ });
 
   $("toggle-theme").onclick = () => {
     const p = loadPrefs();
