@@ -162,9 +162,10 @@ The only irreversible thing here, so it is built to be hard to get wrong:
 Sorting by processor use means the rows resequence every second, so the row you
 are reaching for slides out from under the cursor — and the treemap does the
 same thing with its blocks. Both hold their arrangement while the pointer is
-inside them: the numbers keep updating, the geometry does not move. Filtering by
-name and sorting by memory or name are there for when you know what you are
-looking for.
+inside them: the numbers keep updating, the geometry does not move. Left alone,
+the blocks rearrange every five seconds rather than every one. Filtering by name
+and sorting by memory or name are there for when you know what you are looking
+for.
 
 ## Two layouts
 
@@ -172,6 +173,16 @@ Stacked puts the blocks above the list, which suits a wide screen. Side by side
 puts the list on the left and the blocks on the right, which suits a portrait
 one — or simply reading preference. Below 760px wide the stacked arrangement is
 used regardless, because two columns that narrow serve neither.
+
+Picking an app opens its details in a column of their own, so the blocks stay in
+view. Below 1100px that column stands in for the list until you close it.
+
+## Saying what a program is
+
+An app's details start with one sentence on what it is for. Common background
+programs are described in `crates/btm-model/src/about.rs`, in plain words. The
+rest use the description in their desktop entry, then the one pacman or dpkg
+has. A program none of them knows gets no sentence rather than a guess.
 
 ## The two kinds of graph
 
