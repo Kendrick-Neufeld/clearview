@@ -416,10 +416,11 @@ function openDetail(appId) {
     state.procQuery = "";
   }
   state.selected = appId;
+  // Shown before it is filled: its history charts are drawn to its width.
+  $("detail").hidden = false;
   renderDetail();
-  $("detail").dataset.open = "true";
-  $("detail").setAttribute("aria-hidden", "false");
-  $("detail").inert = false;
+  // The map has just given up some of its room.
+  renderMap(state.model);
   $("detail-close").focus();
 }
 
@@ -427,12 +428,14 @@ function closeDetail() {
   const from = state.selected;
   state.selected = null;
   state.detailShell = null;
-  $("detail").dataset.open = "false";
-  $("detail").setAttribute("aria-hidden", "true");
-  $("detail").inert = true;
-  if (state.model) renderList(state.model);
-  // Put the keyboard back where it came from.
-  [...$("list").children].find((row) => row.dataset.id === from)?.focus({ preventScroll: true });
+  $("detail").hidden = true;
+  if (state.model) {
+    renderMap(state.model);
+    renderList(state.model);
+  }
+  // Put the keyboard back where it came from. This scrolls to the row, because
+  // in a narrow window the list was away and has lost its place.
+  [...$("list").children].find((row) => row.dataset.id === from)?.focus();
 }
 
 /* The panel refreshes on the one-second tick, and rebuilding all of it
@@ -1345,10 +1348,13 @@ function setTab(tab, remember = true) {
   }
   $("tab-apps").setAttribute("aria-selected", String(tab === "apps"));
   $("tab-perf").setAttribute("aria-selected", String(tab === "perf"));
-  $("view-apps").hidden = tab !== "apps";
+  $("workspace").hidden = tab !== "apps";
   $("view-perf").hidden = tab !== "perf";
   if (tab === "perf") loadHistory();
-  else if (state.model) renderMap(state.model);
+  else if (state.model) {
+    renderMap(state.model);
+    if (state.selected) renderDetail();
+  }
 }
 
 function setSpan(span) {
@@ -1485,8 +1491,8 @@ function applyAppearance(prefs) {
   else if (state.model) {
     renderMap(state.model);
     renderList(state.model);
+    if (state.selected) renderDetail();
   }
-  if (state.selected) renderDetail();
 }
 
 function setMetric(metric) {
@@ -1560,8 +1566,8 @@ function apply(model) {
   if (state.tab === "apps") {
     renderMap(model);
     renderList(model);
+    if (state.selected) renderDetail();
   }
-  if (state.selected) renderDetail();
   // The live view is driven by the stream itself, not by a timer.
   if (state.tab === "perf" && state.span === 0) renderPerf();
 }

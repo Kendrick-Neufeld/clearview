@@ -63,6 +63,7 @@
       <button class="tab" id="tab-perf" role="tab" aria-selected="false">Performance</button>
     </nav>
 
+    <div class="workspace" id="workspace">
     <div class="view" id="view-apps">
 
     <!-- The treemap is the hero: area is usage, so the biggest block is the
@@ -103,6 +104,17 @@
       <div class="list-hint" id="list-hint" hidden></div>
       <div class="list-scroll" id="list"></div>
     </section>
+    </div>
+
+    <aside class="detail" id="detail" aria-labelledby="detail-title" hidden>
+      <button class="close" id="detail-close" aria-label="Close">✕</button>
+      <div class="detail-head">
+        <h2 class="detail-title" id="detail-title"></h2>
+        <div class="detail-sub" id="detail-sub"></div>
+        <p class="detail-about" id="detail-about" hidden></p>
+      </div>
+      <div class="detail-body" id="detail-body"></div>
+    </aside>
     </div>
 
     <div class="view" id="view-perf" hidden>
@@ -196,16 +208,6 @@
       </div>
     </div>
   </div>
-
-  <aside class="detail" id="detail" data-open="false" aria-hidden="true" inert>
-    <button class="close" id="detail-close" aria-label="Close">✕</button>
-    <div class="detail-head">
-      <h2 class="detail-title" id="detail-title"></h2>
-      <div class="detail-sub" id="detail-sub"></div>
-      <p class="detail-about" id="detail-about" hidden></p>
-    </div>
-    <div class="detail-body" id="detail-body"></div>
-  </aside>
 
   <div class="tip" id="tip" role="tooltip" data-show="false"></div>
 

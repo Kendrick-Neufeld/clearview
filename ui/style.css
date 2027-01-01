@@ -569,26 +569,37 @@ body {
    Detail panel
    =================================================================== */
 
-.detail {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(440px, 92vw);
-  background: var(--overlay);
-  border-left: 1px solid var(--hairline);
-  transform: translateX(100%);
-  transition: transform var(--dur) var(--ease);
+/* A column beside the map rather than a sheet over it, so the picture and the
+   explanation of one of its blocks can be read together. */
+.workspace {
+  flex: 1 1 auto;
   display: flex;
-  flex-direction: column;
-  z-index: 10;
+  min-height: 0;
 }
 
-/* The shadow belongs to the open panel; a closed one sits just off the edge,
-   where its shadow would still fall across the window. */
-.detail[data-open="true"] {
-  transform: translateX(0);
-  box-shadow: -16px 0 40px -24px rgba(0, 0, 0, 0.35);
+.workspace > .view { flex: 1 1 0; min-width: 0; }
+
+.detail {
+  position: relative;
+  flex: 0 0 clamp(320px, 40%, 440px);
+  min-height: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace[hidden], .detail[hidden] { display: none; }
+
+/* Three columns do not fit here. The list gives way, since it is where the
+   app was just picked from, and comes back when the panel closes. */
+@media (max-width: 1100px) {
+  .workspace:has(> .detail:not([hidden])) .list-section { display: none; }
+  /* Side by side, the panel stands exactly where the list stood. */
+  .workspace:has(> #view-apps[data-layout="side"]) > .detail {
+    order: -1;
+    border-left: none;
+  }
 }
 
 .detail-head {
